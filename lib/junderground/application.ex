@@ -10,6 +10,7 @@ defmodule Junderground.Application do
           Junderground.Nonces,
           {Junderground.Admission, []},
           {Junderground.Applications, []},
+          {Junderground.Remote, []},
           {Junderground.Directory, []},
           {Junderground.Lexicon, []},
           {Junderground.Rentals, []},

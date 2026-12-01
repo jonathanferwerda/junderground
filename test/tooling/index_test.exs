@@ -8,10 +8,10 @@ defmodule JGTool.IndexTest do
 
   test "the parsed tree is clean and has the expected shape" do
     assert Index.parse_errors() == []
-    assert length(Index.modules()) == 31
-    assert length(Index.routes()) == 54
-    assert length(Index.stores()) == 9
-    assert map_size(Index.settings()) == 21
+    assert length(Index.modules()) == 32
+    assert length(Index.routes()) == 59
+    assert length(Index.stores()) == 10
+    assert map_size(Index.settings()) == 22
 
     # The 18 application test files are what this repo ships; tooling tests
     # live under test/tooling/ and are counted too. Other agents may add
@@ -20,7 +20,7 @@ defmodule JGTool.IndexTest do
     application_tests =
       Enum.reject(Index.tests(), &String.starts_with?(&1.file, "test/tooling/"))
 
-    assert length(application_tests) == 18
+    assert length(application_tests) == 19
 
     on_disk =
       Path.wildcard(Path.join(Index.root(), "test/**/*_test.exs"))
@@ -41,7 +41,7 @@ defmodule JGTool.IndexTest do
   test "a route lookup carries its line and the calls its body makes" do
     assert [route] = Index.route_hits("POST /v1/rooms/:handle/:room/token")
 
-    assert route.line == 411
+    assert route.line == 413
 
     assert Enum.any?(route.calls, fn call ->
              call.module == "Junderground.Rooms" and call.fun == "grant" and call.arity == 4
@@ -52,7 +52,7 @@ defmodule JGTool.IndexTest do
     error = Index.error(:ticket_spent)
 
     assert error.status == 409
-    assert error.status_line == 1247
+    assert error.status_line == 1323
   end
 
   test "a setting joins its config entry to the code that reads it" do

@@ -13,10 +13,10 @@ defmodule JGTool.HelpAuditTest do
     report = JSON.decode!(output)
 
     assert report["failures"] == []
-    assert report["topics"] == 8
-    assert report["routes"] == 54
-    assert report["settings"] == 21
-    assert report["stores"] == 9
+    assert report["topics"] == 9
+    assert report["routes"] == 59
+    assert report["settings"] == 22
+    assert report["stores"] == 10
   end
 
   test "the quiet form hides the coverage summary" do
@@ -26,7 +26,7 @@ defmodule JGTool.HelpAuditTest do
 
   test "the audit names the generated index check" do
     assert {output, 0} = run(["--all"])
-    assert output =~ "ok    8 topics, every route covered"
+    assert output =~ "ok    9 topics, every route covered"
     assert output =~ "admin-and-errors"
   end
 end

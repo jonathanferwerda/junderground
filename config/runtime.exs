@@ -24,5 +24,8 @@ if config_env() != :test do
     sfu_threshold: String.to_integer(System.get_env("JG_SFU_THRESHOLD") || "5"),
     sfu_token_ttl: String.to_integer(System.get_env("JG_SFU_TOKEN_TTL") || "300"),
     sfu_transport: System.get_env("JG_SFU_TRANSPORT"),
+    remote_download_url:
+      System.get_env("JG_REMOTE_DOWNLOAD_URL") ||
+        "https://thejunderground.com/downloads/JawnOS-Remote-Agent-Setup.exe",
     ws_idle_timeout: String.to_integer(System.get_env("JG_WS_IDLE_TIMEOUT") || "120000")
 end

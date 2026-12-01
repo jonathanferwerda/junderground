@@ -22,6 +22,8 @@ defmodule Junderground.Router do
     Turn
   }
 
+  alias Junderground.Remote
+
   plug(Plug.RequestId)
   plug(Plug.Logger, log: :debug)
   plug(:match)
@@ -946,6 +948,80 @@ defmodule Junderground.Router do
              :ok <- same_handle(requester, handle),
              {:ok, app} <- Applications.decide(handle, id, body["status"]) do
           json(conn, 200, %{"ok" => true, "application" => app})
+        else
+          {:error, reason} -> fail(conn, reason)
+        end
+
+      {:error, conn, reason} ->
+        fail(conn, reason)
+    end
+  end
+
+  # ---- remote access codes ----------------------------------------------
+  # The house registers a code beside a one-use pass. A person with no JawnOS
+  # spends the code on the public page and gets a download URL; the downloaded
+  # agent fetches the room and pass with its own token from the same address,
+  # and the house collects and confirms the waiting session over its signed rail.
+
+  post "/v1/houses/:handle/remote/codes" do
+    case read_json(conn) do
+      {:ok, conn, raw, body} ->
+        with {:ok, requester} <- Auth.verify(conn, raw),
+             :ok <- same_handle(requester, handle),
+             :ok <- Remote.register(handle, body) do
+          json(conn, 201, %{"ok" => true})
+        else
+          {:error, reason} -> fail(conn, reason)
+        end
+
+      {:error, conn, reason} ->
+        fail(conn, reason)
+    end
+  end
+
+  post "/v1/remote/redeem" do
+    case read_json(conn) do
+      {:ok, conn, _raw, body} ->
+        ip = conn.remote_ip |> :inet.ntoa() |> to_string()
+
+        case Remote.redeem(body["code"], ip) do
+          {:ok, reply} -> json(conn, 200, Map.put(reply, "ok", true))
+          {:error, reason} -> fail(conn, reason)
+        end
+
+      {:error, conn, reason} ->
+        fail(conn, reason)
+    end
+  end
+
+  get "/v1/remote/session" do
+    conn = Plug.Conn.fetch_query_params(conn)
+    token = conn.params["t"] || conn.params["token"]
+    ip = conn.remote_ip |> :inet.ntoa() |> to_string()
+
+    case Remote.session(token, ip) do
+      {:ok, reply} -> json(conn, 200, Map.put(reply, "ok", true))
+      {:error, reason} -> fail(conn, reason)
+    end
+  end
+
+  get "/v1/houses/:handle/remote/requests" do
+    with {:ok, requester} <- Auth.verify(conn, ""),
+         :ok <- same_handle(requester, handle),
+         {:ok, requests} <- Remote.pending(handle) do
+      json(conn, 200, %{"requests" => requests})
+    else
+      {:error, reason} -> fail(conn, reason)
+    end
+  end
+
+  post "/v1/houses/:handle/remote/requests/:code/confirm" do
+    case read_json(conn) do
+      {:ok, conn, raw, _body} ->
+        with {:ok, requester} <- Auth.verify(conn, raw),
+             :ok <- same_handle(requester, handle),
+             :ok <- Remote.confirm(handle, code) do
+          json(conn, 200, %{"ok" => true})
         else
           {:error, reason} -> fail(conn, reason)
         end
