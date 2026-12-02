@@ -90,6 +90,22 @@ defmodule Junderground.RemoteHttpTest do
     call(%{conn | remote_ip: ip})
   end
 
+  defp redeem_forwarded(code, forwarded, peer \\ {127, 0, 0, 1}) do
+    conn =
+      Plug.Test.conn(:post, "/v1/remote/redeem", JSON.encode!(%{"code" => code}))
+      |> Plug.Conn.put_req_header("x-forwarded-for", forwarded)
+
+    call(%{conn | remote_ip: peer})
+  end
+
+  defp session_forwarded(token, forwarded, peer \\ {127, 0, 0, 1}) do
+    conn =
+      Plug.Test.conn(:get, "/v1/remote/session?t=#{token}")
+      |> Plug.Conn.put_req_header("x-forwarded-for", forwarded)
+
+    call(%{conn | remote_ip: peer})
+  end
+
   defp token_from(download) do
     [_, token] = String.split(download, "?t=")
     token
@@ -192,5 +208,51 @@ defmodule Junderground.RemoteHttpTest do
     results = for _ <- 1..30, do: Remote.redeem("ZZZZZZZZ", "10.9.9.9")
     assert Enum.all?(results, &match?({:error, :not_found}, &1))
     assert Remote.redeem("ZZZZZZZZ", "10.9.9.9") == {:error, :rate_limited}
+  end
+
+  # Caddy, the only public door, is a loopback peer. The address it appends to
+  # X-Forwarded-For is the one the budget and the session binding must use.
+  test "the loopback proxy's forwarded address sets the redeem budget" do
+    for _ <- 1..30 do
+      assert redeem_forwarded("ZZZZZZZZ", "203.0.113.9").status == 404
+    end
+
+    assert redeem_forwarded("ZZZZZZZZ", "203.0.113.9").status == 429
+    assert redeem_forwarded("ZZZZZZZZ", "203.0.113.10").status == 404
+  end
+
+  test "the same forwarded address binds the session", %{priv: priv} do
+    assert register("alpha", priv, code_body()).status == 201
+
+    %{"download" => download} =
+      JSON.decode!(redeem_forwarded("ABC12345", "203.0.113.9").resp_body)
+
+    token = token_from(download)
+    assert session_forwarded(token, "203.0.113.9").status == 200
+    assert session_forwarded(token, "203.0.113.10").status == 403
+  end
+
+  test "an IPv6 forwarded address is kept", %{priv: priv} do
+    assert register("alpha", priv, code_body()).status == 201
+
+    %{"download" => download} =
+      JSON.decode!(redeem_forwarded("ABC12345", "2001:db8::9").resp_body)
+
+    token = token_from(download)
+    assert session_forwarded(token, "2001:db8::9").status == 200
+    assert session_forwarded(token, "2001:db8::10").status == 403
+  end
+
+  # The service listens on loopback only, so a non-loopback peer is not the
+  # proxy and its X-Forwarded-For is spoofable. Two different header values
+  # from one real peer must still share that peer's budget.
+  test "a non-loopback peer's X-Forwarded-For is ignored" do
+    peer = {198, 51, 100, 7}
+
+    for _ <- 1..30 do
+      assert redeem_forwarded("ZZZZZZZZ", "203.0.113.1", peer).status == 404
+    end
+
+    assert redeem_forwarded("ZZZZZZZZ", "203.0.113.2", peer).status == 429
   end
 end

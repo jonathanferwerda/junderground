@@ -26,6 +26,7 @@ defmodule Junderground.Router do
 
   plug(Plug.RequestId)
   plug(Plug.Logger, log: :debug)
+  plug(:forwarded_ip)
   plug(:match)
   plug(:dispatch)
 
@@ -1036,6 +1037,57 @@ defmodule Junderground.Router do
   end
 
   # ---- helpers ----------------------------------------------------------
+
+  # Caddy is the only public door: it owns the interface, the switch listens on
+  # loopback, and Caddy's reverse_proxy appends the address it actually saw to
+  # X-Forwarded-For. Trust that header only when the immediate peer is loopback
+  # (our own proxy). From any other peer the header is caller-supplied, so it is
+  # ignored. Take the rightmost entry: it is the hop Caddy added, while anything
+  # to its left is whatever the client chose to send. An absent or unparseable
+  # value leaves remote_ip unchanged, so the redeem budget and the same-address
+  # session check still key on a real address.
+  defp forwarded_ip(%Plug.Conn{remote_ip: peer} = conn, _opts) do
+    if loopback?(peer) do
+      case forwarded_client(conn) do
+        {:ok, ip} -> %{conn | remote_ip: ip}
+        :error -> conn
+      end
+    else
+      conn
+    end
+  end
+
+  defp loopback?({127, _, _, _}), do: true
+  defp loopback?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
+  defp loopback?(_peer), do: false
+
+  defp forwarded_client(conn) do
+    conn
+    |> Plug.Conn.get_req_header("x-forwarded-for")
+    |> Enum.join(",")
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> List.last()
+    |> parse_forwarded_ip()
+  end
+
+  defp parse_forwarded_ip(nil), do: :error
+
+  defp parse_forwarded_ip(value) do
+    case :inet.parse_address(String.to_charlist(unbracket(value))) do
+      {:ok, ip} -> {:ok, ip}
+      {:error, _} -> :error
+    end
+  end
+
+  # Some proxies write an IPv6 literal with a port as `[2001:db8::1]:443`.
+  defp unbracket("[" <> rest) do
+    [host | _] = String.split(rest, "]", parts: 2)
+    host
+  end
+
+  defp unbracket(value), do: value
 
   defp sfu_token(conn, handle, room, grant) do
     with {:ok, head} <- Rooms.latest(handle, room) do

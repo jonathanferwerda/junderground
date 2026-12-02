@@ -23,7 +23,7 @@ Junderground.Relationships  lib/junderground/relationships.ex  2/3 defs  topics:
 Junderground.Remote  lib/junderground/remote.ex  13/24 defs  topics: remote-access  routes: 5  tests: 1
 Junderground.Rentals  lib/junderground/rentals.ex  21/12 defs  topics: getting-started,rooms-and-grants,tickets-and-rentals  routes: 9  tests: 7
 Junderground.Rooms  lib/junderground/rooms.ex  30/99 defs  topics: constructs-and-dial,rooms-and-grants,tickets-and-rentals  routes: 19  tests: 9
-Junderground.Router  lib/junderground/router.ex  0/81 defs  topics: admin-and-errors,admission,constructs-and-dial,getting-started,identity-and-records,remote-access,rooms-and-grants,signaling-and-sfu,tickets-and-rentals  routes: 0  tests: 10
+Junderground.Router  lib/junderground/router.ex  0/90 defs  topics: admin-and-errors,admission,constructs-and-dial,getting-started,identity-and-records,remote-access,rooms-and-grants,signaling-and-sfu,tickets-and-rentals  routes: 0  tests: 10
 Junderground.ServerKey  lib/junderground/server_key.ex  4/1 defs  topics: -  routes: 2  tests: 9
 Junderground.Sfu  lib/junderground/sfu.ex  16/2 defs  topics: getting-started,signaling-and-sfu  routes: 1  tests: 2
 Junderground.Sfu.Client  lib/junderground/sfu/client.ex  2/3 defs  topics: signaling-and-sfu  routes: 0  tests: 1
@@ -111,7 +111,7 @@ test/peers_test.exs  2 claims  5 tests
 test/presence_test.exs  1 claims  3 tests
 test/record_test.exs  3 claims  10 tests
 test/relationships_test.exs  1 claims  6 tests
-test/remote_http_test.exs  2 claims  11 tests
+test/remote_http_test.exs  2 claims  15 tests
 test/rentals_test.exs  2 claims  6 tests
 test/rooms_test.exs  6 claims  20 tests
 test/sfu_http_test.exs  2 claims  10 tests

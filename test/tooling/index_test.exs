@@ -41,7 +41,7 @@ defmodule JGTool.IndexTest do
   test "a route lookup carries its line and the calls its body makes" do
     assert [route] = Index.route_hits("POST /v1/rooms/:handle/:room/token")
 
-    assert route.line == 413
+    assert route.line == 414
 
     assert Enum.any?(route.calls, fn call ->
              call.module == "Junderground.Rooms" and call.fun == "grant" and call.arity == 4
@@ -52,7 +52,7 @@ defmodule JGTool.IndexTest do
     error = Index.error(:ticket_spent)
 
     assert error.status == 409
-    assert error.status_line == 1323
+    assert error.status_line == 1375
   end
 
   test "a setting joins its config entry to the code that reads it" do

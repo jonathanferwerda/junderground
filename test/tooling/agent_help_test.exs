@@ -22,7 +22,7 @@ defmodule JGTool.AgentHelpTest do
     assert {output, 0} = run(["--routes", "rooms"])
 
     assert output =~ "POST /v1/rooms/:handle/:room/token"
-    assert output =~ "lib/junderground/router.ex:413"
+    assert output =~ "lib/junderground/router.ex:414"
   end
 
   test "--check agrees with the committed index" do
