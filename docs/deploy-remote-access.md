@@ -1,0 +1,761 @@
+# junderground remote access — staging-first deploy runbook
+
+Draft for owner review, written 2026-12-01 from read-only inspection of
+`/home/jawn/junderground`, `/home/jawn/jawnos`, and `ssh thejunderground`.
+This is a plan. It does **not** deploy anything, restart the switch, or write to
+`/home/jawn/junderground`, `/opt/junderground`, or the switch.
+
+**Secret handling.** The TURN and SFU secrets live in root-owned
+`/etc/junderground/turn.env` and `/etc/junderground/sfu.env`; the switch's SSH
+key is `/home/jg/.ssh/id_ed25519`. Never paste those values into a command line,
+a log, this file, or a commit. Use systemd `EnvironmentFile=` (PID 1 reads it as
+root) and refer to the file path, not its contents. Do not run
+`systemctl show -p Environment` or `cat /etc/junderground/*.env` for this work:
+both print secrets.
+
+---
+
+## 1. Current vs target
+
+| | Production (`thejunderground.com`) | Integration trunk | Stable trunk |
+| --- | --- | --- | --- |
+| checkout | `/opt/junderground` | local `/home/jawn/junderground` / `origin/working` | `origin/master` |
+| branch | `master` | `working` (`remote-access` is the same sha locally) | `master` |
+| commit | `013943318ac6659fbe47264b087167ebc8032c56` | `339068779c4c08b383add73d105332bb0c4523bc` | `1d251da26278daa8f5847e6216716718d8cda4bc` |
+| README label | v0.1.16 | v0.1.17 | v0.1.17 |
+| `Junderground.version` / `/v1/meta` `version` | `0.1.16` (verified live) | `0.1.17` | `0.1.17` |
+| `mix.exs` version / release dir | `0.1.0` / `releases/0.1.0` | `0.1.17` / `releases/0.1.17` after build | `0.1.17` |
+| `lib/junderground/remote.ex` | absent | present | absent |
+| remote routes | absent (`/v1/meta` features has no `remote`) | present | absent |
+| service | `junderground.service` active, `PORT=4100` | staging `junderground-staging.service`, `PORT=4200` | — |
+
+Two version traps:
+
+- `1d251da` and `3390687` both report `0.1.17`, and both have
+  `mix.exs` version `0.1.17`. `/v1/meta` `version` does **not** distinguish
+  "has the remote routes" from "does not". Verify by route probe and git sha.
+- Production's release directory is `0.1.0` because `mix.exs` at `0139433` says
+  `0.1.0`, while `lib/junderground.ex` says `0.1.16`. The README label is not a
+  build identifier either.
+
+### What `3390687` adds
+
+- `lib/junderground/remote.ex:1-378` — a `GenServer` over a DETS table
+  `:junderground_remote`; the file is `Path.join(data_dir, "remote.dets")`
+  (`remote.ex:44-54`).
+- `lib/junderground/application.ex:13` — starts `Junderground.Remote` in the
+  serving supervisor.
+- `lib/junderground/router.ex:960-1032` — **five** routes, not three:
+  - signed House rail: `POST /v1/houses/:handle/remote/codes` (`:966`),
+    `GET /v1/houses/:handle/remote/requests` (`:1008`),
+    `POST /v1/houses/:handle/remote/requests/:code/confirm` (`:1018`);
+  - public rail: `POST /v1/remote/redeem` (`:982`),
+    `GET /v1/remote/session` (`:997`).
+- `config/runtime.exs:27-29` — adds `JG_REMOTE_DOWNLOAD_URL` (default
+  `https://thejunderground.com/downloads/JawnOS-Remote-Agent-Setup.exe`).
+  **TURN env was already in `1d251da`** (`config/runtime.exs:19-20`); this commit
+  does not add TURN settings.
+- `docs/help/remote-access.md:1-20`, `test/remote_http_test.exs:1-196`, and
+  regenerated tooling tests/`AGENT-INDEX.md`.
+
+### Assumptions in the brief that inspection contradicts
+
+- **There is no release symlink and no versioned release tree.** The unit runs
+  the in-place path directly:
+  `ExecStart=/opt/junderground/_build/prod/rel/junderground/bin/junderground start`
+  (`/etc/systemd/system/junderground.service:20`). Rollback is by git ref plus a
+  saved release tarball, not by flipping a symlink.
+- **The commit adds five routes, not three.** The three House-signed routes are
+  the ones the House calls; the two public routes are the customer/agent rail.
+- **This commit does not add the public page or the installer.** The domain root
+  `/var/www/thejunderground/` contains only `index.html` (498 bytes), a
+  placeholder with no `remote/redeem` form and no `/downloads/` directory. The
+  default download URL therefore 404s until someone publishes the page and the
+  agent build. See §5.
+
+---
+
+## 2. Staging-first deploy on the switch
+
+### 2.1 Facts established read-only
+
+- SSH alias `thejunderground` (port 8022, `ProxyJump ks5`) lands as `debian`;
+  `debian` has `NOPASSWD: ALL` sudo. The app runs as `jg`.
+- Production: `User=jg`, `WorkingDirectory=/opt/junderground`,
+  `JG_DATA_DIR=/var/lib/junderground`, `HOME=/var/lib/junderground`,
+  `PORT=4100` (`junderground.service:9-17`). The unit allows only loopback
+  ingress/egress (`:33-35`) and writes only `/var/lib/junderground` (`:36`).
+- The production checkout is clean, on `master` at `0139433`, origin
+  `git@github.com:jonathanferwerda/junderground.git`. Its release is in place;
+  no symlink.
+- Elixir 1.18.3 / Erlang OTP 27 / Mix 1.18.3 are installed. `/home/jg` has
+  `.hex`, `.mix`, and the GitHub SSH key; `/home/jg` is mode 0700.
+- Port 4200 is free; Caddy proxies only `/v1/*` to `127.0.0.1:4100`
+  (`/etc/caddy/Caddyfile:3-4`) and serves `/var/www/thejunderground`
+  (`:10`). There is no staging route.
+- 36 GB free on `/`.
+
+### 2.2 Clone and build the target commit (`MIX_ENV=prod`)
+
+Run as `jg` so file ownership and the Hex/Mix caches match production. The path
+is deliberately outside `/opt/junderground`.
+
+```sh
+ssh thejunderground
+sudo -u jg -H bash -lc '
+  set -euo pipefail
+  STAGE=/home/jg/junderground-staging
+  umask 077
+  test ! -e "$STAGE"
+  git clone git@github.com:jonathanferwerda/junderground.git "$STAGE"
+  cd "$STAGE"
+  git fetch origin working
+  git checkout --detach 339068779c4c08b383add73d105332bb0c4523bc
+  test "$(git rev-parse HEAD)" = 339068779c4c08b383add73d105332bb0c4523bc
+  git status --porcelain
+'
+```
+
+If GitHub auth as `jg` is not available, clone the production checkout
+read-only and fetch the missing commit from origin (this does not write to
+`/opt/junderground`):
+
+```sh
+sudo -u jg -H bash -lc '
+  git clone /opt/junderground /home/jg/junderground-staging
+  cd /home/jg/junderground-staging
+  git fetch origin working
+  git checkout --detach 339068779c4c08b383add73d105332bb0c4523bc
+'
+```
+
+Build:
+
+```sh
+sudo -u jg -H bash -lc '
+  set -euo pipefail
+  cd /home/jg/junderground-staging
+  export MIX_ENV=prod
+  mix deps.get --only prod
+  mix compile
+  mix release --overwrite
+  test -x _build/prod/rel/junderground/bin/junderground
+  ls -la _build/prod/rel/junderground/releases
+'
+```
+
+Expected: a `0.1.17` release directory. A stale `0.1.17` from an earlier staging
+attempt is overwritten by `--overwrite`; a fresh clone has none.
+
+### 2.3 Separate data directory, port, and environment
+
+The staging data directory must be explicit and distinct from
+`/var/lib/junderground`. `JG_DATA_DIR` is the only thing that chooses
+`remote.dets` (`remote.ex:44-54`); `HOME` is not enough on its own.
+
+```sh
+sudo -u jg install -d -m 0700 /home/jg/junderground-staging/data
+sudo -u jg readlink -f /home/jg/junderground-staging/data
+# must not be /var/lib/junderground
+```
+
+Create `/etc/systemd/system/junderground-staging.service` (owner step). This
+unit is intentionally not a copy of production: it lives under `/home/jg`, so
+`ProtectHome=false`, and it never names `/var/lib/junderground`.
+
+```ini
+[Unit]
+Description=junderground staging switch
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jg
+Group=jg
+WorkingDirectory=/home/jg/junderground-staging
+Environment=PORT=4200
+Environment=JG_DATA_DIR=/home/jg/junderground-staging/data
+Environment=JG_PUBLIC_URL=http://127.0.0.1:4200
+Environment=HOME=/home/jg/junderground-staging/data
+Environment=LANG=C.UTF-8
+Environment=RELEASE_DISTRIBUTION=none
+# Staging only: lets the signed smoke house register without an admin key.
+Environment=JG_AUTO_APPROVE=1
+# Optional; the default is the production downloads URL and the staging smoke
+# only asserts the ?t= token, not the 404ing file.
+# Environment=JG_REMOTE_DOWNLOAD_URL=https://thejunderground.com/downloads/JawnOS-Remote-Agent-Setup.exe
+
+# Same TURN secret and URLs as production. systemd reads this file as root,
+# so jg never needs read access to it. Never cat the file.
+EnvironmentFile=/etc/junderground/turn.env
+Environment="JG_TURN_URLS=turn:thejunderground.com:3478?transport=udp,turn:thejunderground.com:3478?transport=tcp,turns:thejunderground.com:5349"
+
+ExecStart=/home/jg/junderground-staging/_build/prod/rel/junderground/bin/junderground start
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=false
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+IPAddressAllow=::1/128
+ReadWritePaths=/home/jg/junderground-staging/data
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Notes:
+
+- `JG_TURN_URLS` above is the exact value from production's
+  `/etc/systemd/system/junderground.service.d/turn.conf:3`. It is public
+  routing, not a secret. `turn.env:1` supplies `JG_TURN_SECRET`; the switch
+  reads only `turn_urls` and `turn_secret` (`lib/junderground/turn.ex:15-16`).
+- **There is no switch-side `realm` env.** `realm` belongs to coturn's
+  `/etc/turnserver.conf`; do not invent `JG_*REALM*`. Staging and production
+  use the same coturn because they use the same URLs and secret.
+- `IPAddressDeny=any` with loopback-only is deliberate: staging is reachable
+  only from the switch itself or an SSH local forward
+  (`ssh -N -L 4200:127.0.0.1:4200 thejunderground`); Caddy is not touched.
+  This also means staging cannot reach an external SFU. Do not add
+  `EnvironmentFile=/etc/junderground/sfu.env` unless you also add the SFU
+  host allows from `sfu.conf:5-6`, and then only for a media test. The remote
+  code routes do not need SFU egress.
+
+Start and check:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now junderground-staging.service
+sudo systemctl --no-pager --full status junderground-staging.service
+sudo journalctl -u junderground-staging.service -n 60 --no-pager
+sudo ss -ltnp | grep -E ':4200|:4100'
+sudo -u jg ls -l /home/jg/junderground-staging/data/remote.dets
+```
+
+`remote.dets` is opened at boot (`remote.ex:49-54`), so it should exist even
+before the first code. Do not open it from a second process while staging is
+running; DETS is single-writer. Verify its contents through the routes.
+
+### 2.4 Teardown
+
+After acceptance (and after copying any staging logs):
+
+```sh
+sudo systemctl disable --now junderground-staging.service
+sudo -u jg rm -rf /home/jg/junderground-staging
+```
+
+Never remove `/var/lib/junderground`, `/etc/junderground/turn.env`, or the
+production checkout. The staging house and `remote.dets` are disposable.
+
+---
+
+## 3. Route verification on staging
+
+### 3.1 In-process suite (fast, no running server)
+
+This proves the code and the signed/unsigned shapes, including the DETS logic,
+without touching production or staging data:
+
+```sh
+sudo -u jg -H bash -lc '
+  set -euo pipefail
+  cd /home/jg/junderground-staging
+  MIX_ENV=test mix deps.get
+  MIX_ENV=test mix test test/remote_http_test.exs
+'
+```
+
+`test/remote_http_test.exs` creates a temporary data dir (`:8-20`), starts its
+own `Remote`, registers an approved house (`:26-33`), and covers registration,
+redeem, session, cross-address refusal, one-use, expiry, pending/confirm,
+unsigned refusal, and the rate budget (`:98-195`). The commit message reports
+158 total tests, 0 failures; this runbook did not execute them.
+
+### 3.2 Unauthenticated route probes (live staging)
+
+These distinguish "new route present" from the old build's catch-all 404
+(`router.ex:1034-1036`; `status_for(:missing_auth) == 401` at `:1312`,
+`:not_found == 404` at `:1309`, and the fallback 422 at `:1369`):
+
+| probe | new staging | old build |
+| --- | --- | --- |
+| `GET /v1/houses/smoke/remote/requests` | 401 | 404 |
+| `POST /v1/houses/smoke/remote/codes` with `{}` | 401 | 404 |
+| `POST /v1/houses/smoke/remote/requests/ABCD1234/confirm` with `{}` | 401 | 404 |
+| `POST /v1/remote/redeem` with `{"code":"abc"}` | 422 (`bad_code`) | 404 |
+| `GET /v1/remote/session?t=x` | 404 | 404 (not a discriminator) |
+
+```sh
+for u in \
+  "GET  http://127.0.0.1:4200/v1/houses/smoke/remote/requests" \
+  "POST http://127.0.0.1:4200/v1/houses/smoke/remote/codes {}" \
+  "POST http://127.0.0.1:4200/v1/houses/smoke/remote/requests/ABCD1234/confirm {}" \
+  "POST http://127.0.0.1:4200/v1/remote/redeem {\"code\":\"abc\"}"
+do
+  set -- $u
+  method=$1; url=$2; body=${3:-}
+  if [ "$method" = POST ]; then
+    curl -sS -o /dev/null -w "$url %{http_code}\n" -X POST "$url" \
+      -H 'content-type: application/json' -d "$body"
+  else
+    curl -sS -o /dev/null -w "$url %{http_code}\n" "$url"
+  fi
+done
+```
+
+### 3.3 Signed House calls (live staging)
+
+The House signature is the exact message in `perl/junderground.pl:102-110` and
+`lib/junderground/auth.ex:42-49`:
+
+```
+METHOD \n PATH?QUERY \n sha256_hex(body) \n timestamp \n nonce
+```
+
+Headers: `X-JG-Handle`, `X-JG-Timestamp`, `X-JG-Nonce`,
+`X-JG-Signature` (base64 Ed25519). The window is 300 seconds
+(`auth.ex:24`) and nonces are one-use for 300 seconds (`nonces.ex:12-30`).
+
+Write this script to `/tmp/jg_staging_smoke.exs` (no secret in it), then run it
+from the staging clone. It uses `MIX_ENV=test` so the application supervisor
+does not start; it talks to the already-running staging release.
+
+```elixir
+# /tmp/jg_staging_smoke.exs
+# MIX_ENV=test mix run --no-start /tmp/jg_staging_smoke.exs
+{:ok, _} = Application.ensure_all_started(:inets)
+
+defmodule Smoke do
+  @base "http://127.0.0.1:4200"
+
+  def get(path, headers \\ []) do
+    url = String.to_charlist(@base <> path)
+    hdrs = Enum.map(headers, fn {k, v} -> {String.to_charlist(k), String.to_charlist(v)} end)
+    {:ok, {{_, status, _}, _, body}} =
+      :httpc.request(:get, {url, hdrs}, [timeout: 10_000], body_format: :binary)
+    {status, body}
+  end
+
+  def post(path, body, headers \\ []) do
+    url = String.to_charlist(@base <> path)
+
+    hdrs =
+      Enum.map(headers, fn {k, v} ->
+        {String.to_charlist(k), String.to_charlist(v)}
+      end)
+
+    {:ok, {{_, status, _}, _, resp}} =
+      :httpc.request(
+        :post,
+        {url, hdrs, ~c"application/json", String.to_charlist(body)},
+        [timeout: 10_000],
+        body_format: :binary
+      )
+
+    {status, resp}
+  end
+
+  def signed(method, path, body, handle, priv) do
+    ts = Integer.to_string(System.system_time(:second))
+    nonce = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+    msg = Enum.join([method, path, Junderground.Canonical.sha256_hex(body), ts, nonce], "\n")
+    sig = :crypto.sign(:eddsa, :none, msg, [priv, :ed25519]) |> Base.encode64()
+
+    [
+      {"x-jg-handle", handle},
+      {"x-jg-timestamp", ts},
+      {"x-jg-nonce", nonce},
+      {"x-jg-signature", sig}
+    ]
+  end
+
+  def run do
+    {pub, priv} = Junderground.Keys.generate()
+    handle = "smoke" <> Integer.to_string(System.unique_integer([:positive]))
+
+    record =
+      Junderground.Record.build("register", handle, pub, 1, %{"name" => "Staging smoke"})
+      |> Junderground.Keys.sign_record(priv)
+
+    {201, _} = post("/v1/houses", JSON.encode!(record))
+    IO.puts("house registered: #{handle}")
+
+    alphabet = ~c"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    code = for _ <- 1..8, into: "", do: <<Enum.random(alphabet)>>
+    codes_path = "/v1/houses/#{handle}/remote/codes"
+
+    body =
+      JSON.encode!(%{
+        "code" => code,
+        "room" => "smoke-room",
+        "pass" => "smoke-pass",
+        "expires" => System.system_time(:second) + 600,
+        "label" => "staging smoke"
+      })
+
+    {201, _} = post(codes_path, body, signed("POST", codes_path, body, handle, priv))
+    IO.puts("code registered: #{code}")
+
+    {200, redeemed} = post("/v1/remote/redeem", JSON.encode!(%{"code" => code}))
+    %{"download" => download} = JSON.decode!(redeemed)
+    token = URI.decode_query(URI.parse(download).query)["t"]
+    IO.puts("redeemed; token length #{String.length(token)}")
+
+    {200, session} = get("/v1/remote/session?t=#{token}")
+    %{"room" => "smoke-room", "pass" => "smoke-pass"} = JSON.decode!(session)
+    IO.puts("session fetched")
+
+    pending_path = "/v1/houses/#{handle}/remote/requests"
+    {200, pending} = get(pending_path, signed("GET", pending_path, "", handle, priv))
+    %{"requests" => [request]} = JSON.decode!(pending)
+    %{"code" => ^code, "label" => "staging smoke"} = request
+    IO.puts("pending lists the code")
+
+    confirm_path = "/v1/houses/#{handle}/remote/requests/#{code}/confirm"
+
+    # The House sends an empty body today (perl/junderground.pl:419); the switch
+    # test sends "{}" (test/remote_http_test.exs:163). Record which one works.
+    case post(confirm_path, "", signed("POST", confirm_path, "", handle, priv)) do
+      {200, _} -> IO.puts("confirm accepted the House's empty body")
+      {422, _} -> IO.puts("BLOCKER: confirm rejected the House's empty body")
+      other -> IO.inspect(other, label: "confirm empty body")
+    end
+
+    {200, _} = post(confirm_path, "{}", signed("POST", confirm_path, "{}", handle, priv))
+    IO.puts("confirmed with {}")
+
+    {200, empty} = get(pending_path, signed("GET", pending_path, "", handle, priv))
+    %{"requests" => []} = JSON.decode!(empty)
+    IO.puts("pending is empty after confirm")
+  end
+end
+
+Smoke.run()
+```
+
+Run:
+
+```sh
+sudo -u jg -H bash -lc '
+  set -euo pipefail
+  cd /home/jg/junderground-staging
+  MIX_ENV=test mix run --no-start /tmp/jg_staging_smoke.exs
+'
+```
+
+This exercises all five routes. A pass prints a house, a code, a redeemed
+token, a session with room/pass, one pending request, and an empty pending list
+after confirm. It writes a new house and code into the **staging** data dir.
+
+### 3.4 The confirm-body mismatch is a real blocker
+
+- House: `jg_remote_confirm` sends an empty body
+  (`perl/junderground.pl:414-420`, specifically `''` at `:419`).
+- Switch: `POST .../confirm` calls `read_json/1` (`router.ex:1019`), and
+  `read_json` rejects empty input (`router.ex:1283-1297`). In Elixir 1.18,
+  `JSON.decode("")` returns `{:error, {:unexpected_end, 0}}`, so the House's
+  confirm is a 422 `bad_json` before `Auth.verify` runs.
+- The switch test passes because it sends `{}`
+  (`test/remote_http_test.exs:163`), not `""`.
+
+This means the live House **Confirm** will fail even though `mix test` is green.
+Fix it in the same change that lands the feature, with a test that posts an
+empty body to the confirm route. The minimal House-side fix is to send
+`$jg_json->encode({})` from `jg_remote_confirm` and sign that body; the
+switch-side fix is to treat an empty body as `%{}` for this route (or globally).
+Do not declare acceptance until the live signed empty-body check passes.
+
+### 3.5 Confirm the DETS file
+
+```sh
+sudo -u jg stat -c '%n %a %U:%G %s' /home/jg/junderground-staging/data/remote.dets
+sudo -u jg find /home/jg/junderground-staging/data -maxdepth 1 -name '*.dets' -printf '%f %s\n'
+```
+
+Expected: `remote.dets` exists, mode 0600-ish under the unit's `UMask=0077`,
+owned by `jg`, and the other stores (`houses.dets`, `admission.dets`, …) are in
+the same staging directory. If `remote.dets` is missing, the `Remote` child did
+not start (check `application.ex:13` and the journal).
+
+---
+
+## 4. Promotion to production
+
+### 4.1 Recommended path: promote `working` → `master`, then deploy `master`
+
+`docs/AGENTS-landing.md:51-63` defines promotion as fast-forward only, after the
+full suite, and `:59-61` says `master` must be an ancestor of `working`. The
+local authority checkout is `/home/jawn/junderground`; it is clean and on
+`remote-access` at `3390687`, while local `master` is `1d251da`. Run the
+promoter there (it is an owner action; this runbook did not run it):
+
+```sh
+cd /home/jawn/junderground
+elixir scripts/land_promote.exs --once --dry-run
+elixir scripts/land_promote.exs --once
+```
+
+The script runs `mix test` in a scratch worktree at the `working` tip, then
+fast-forwards `master` and pushes `working:master` unless `--no-push`
+(`scripts/land_promote.exs:100-155`). Verify:
+
+```sh
+git rev-parse origin/master          # must be 339068779c4c08b383add73d105332bb0c4523bc
+git --no-pager log --oneline -n 3 origin/master
+```
+
+Why this path: production then runs a commit that is on both `working` and
+`master`, and the staging sha and production sha are the same, so the staging
+evidence is directly applicable. Do not run the promoter from
+`/opt/junderground`; that checkout is not the authority and does not own the
+land queue/lock.
+
+If promotion is refused for an unrelated suite failure and the owner chooses to
+deploy the exact commit instead, deploy `3390687` detached and record that
+`master` is behind. That is a deliberate exception, not the default.
+
+### 4.2 Production preflight and capture
+
+Run as `jg` (avoid the `debian` "dubious ownership" git error):
+
+```sh
+ssh thejunderground
+sudo -u jg -H bash -lc '
+  set -euo pipefail
+  cd /opt/junderground
+  git status --porcelain
+  git rev-parse HEAD
+  cat _build/prod/rel/junderground/releases/start_erl.data
+'
+curl -sS https://thejunderground.com/v1/meta
+```
+
+Capture the current ref and release before changing anything:
+
+```sh
+sudo -u jg -H bash -lc '
+  set -euo pipefail
+  cd /opt/junderground
+  mkdir -p /home/jg/backups
+  git rev-parse HEAD > /home/jg/backups/jg-predeploy.sha
+  tar -C _build/prod/rel -czf /home/jg/backups/jg-rel-$(git rev-parse --short HEAD).tar.gz junderground
+  ls -l /home/jg/backups
+'
+```
+
+Do not copy `/var/lib/junderground` while the service is running. This deploy is
+additive: the old code never opens `remote.dets`, and rollback does not need to
+restore the data directory. If policy requires a data backup, use the house's
+backup tool or stop the service first.
+
+### 4.3 Deploy the promoted commit
+
+```sh
+sudo -u jg -H bash -lc '
+  set -euo pipefail
+  cd /opt/junderground
+  git fetch origin master
+  git checkout master
+  git merge --ff-only origin/master
+  test "$(git rev-parse HEAD)" = 339068779c4c08b383add73d105332bb0c4523bc
+  git status --porcelain
+  export MIX_ENV=prod
+  mix deps.get --only prod
+  mix compile
+  mix release --overwrite
+'
+sudo systemctl restart junderground.service
+sudo systemctl --no-pager --full status junderground.service
+sudo journalctl -u junderground.service -n 80 --no-pager
+```
+
+If `git merge --ff-only` refuses, stop: production's `master` is not an ancestor
+of the promoted tip, and force-moving it is out of scope. Do not `reset --hard`.
+
+Wait for the port to answer before probing:
+
+```sh
+curl -sS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:4100/v1/meta
+sudo -u jg ls -l /var/lib/junderground/remote.dets
+```
+
+Expected: `/v1/meta` `version` is `0.1.17`, and `remote.dets` appears in
+`/var/lib/junderground`. `features` still does **not** contain `remote`
+(`router.ex:44-60` was not changed by this commit), so do not use `features` as
+the signal.
+
+### 4.4 Post-deploy verification
+
+Route existence through Caddy (or loopback) without a key:
+
+```sh
+curl -sS -o /dev/null -w 'requests %{http_code}\n' \
+  https://thejunderground.com/v1/houses/smoke/remote/requests
+
+curl -sS -o /dev/null -w 'codes %{http_code}\n' -X POST \
+  https://thejunderground.com/v1/houses/smoke/remote/codes \
+  -H 'content-type: application/json' -d '{}'
+
+curl -sS -o /dev/null -w 'confirm %{http_code}\n' -X POST \
+  https://thejunderground.com/v1/houses/smoke/remote/requests/ABCD1234/confirm \
+  -H 'content-type: application/json' -d '{}'
+
+curl -sS -o /dev/null -w 'redeem-malformed %{http_code}\n' -X POST \
+  https://thejunderground.com/v1/remote/redeem \
+  -H 'content-type: application/json' -d '{"code":"abc"}'
+```
+
+Expected: `requests`/`codes`/`confirm` 401, `redeem-malformed` 422. The old
+build returns 404 for all of them.
+
+Then verify the write path that matters:
+
+1. **House Generate** (owner/operator): open an appointment → Connect → Remote
+   access → **Generate code**. The House chain is `action_9307`
+   (`manager_misc2.pm:1355`) → `jg_room_register` (`:1383`, `POST /v1/rooms`)
+   → `jg_room_pass` (`:1387`) → `jg_remote_register` (`:1399`). A returned code
+   proves `POST /v1/rooms` still 201s and the code route accepts the signed
+   payload. Do not use a customer's key for a raw probe.
+2. `GET /v1/houses/<known-handle>` still 200s and the directory count is
+   unchanged.
+3. The staging smoke (§3.3) against production is optional and would require an
+   approved test house; it is not necessary if Generate works.
+
+### 4.5 Rollback
+
+Two supported paths; both keep `/var/lib/junderground` (including
+`remote.dets`) untouched.
+
+**A. Git ref and rebuild** (cleanest, slower):
+
+```sh
+sudo systemctl stop junderground.service
+sudo -u jg -H bash -lc '
+  set -euo pipefail
+  cd /opt/junderground
+  git checkout --detach 013943318ac6659fbe47264b087167ebc8032c56
+  export MIX_ENV=prod
+  mix deps.get --only prod
+  mix compile
+  mix release --overwrite
+'
+sudo systemctl start junderground.service
+```
+
+**B. Restore the saved release tarball** (fast; keeps the failed release for
+inspection):
+
+```sh
+sudo systemctl stop junderground.service
+sudo -u jg -H bash -lc '
+  set -euo pipefail
+  cd /opt/junderground/_build/prod/rel
+  mv junderground junderground.failed.$(date +%s)
+  tar -xzf /home/jg/backups/jg-rel-0139433.tar.gz
+'
+sudo systemctl start junderground.service
+```
+
+Verify rollback: `/v1/meta` `version` is `0.1.16`, the House remote probes are
+404 again, and a known house `GET` is 200. Do not delete `remote.dets`; the old
+code ignores it, and a later forward deploy can reuse it (or start fresh, since
+the staging data was separate).
+
+---
+
+## 5. House-side acceptance checklist
+
+Run this after production is on `3390687`; each item names the source that must
+be true. "Owner step" means it cannot be proven from this read-only inspection.
+
+| # | Check | Source / evidence | Status |
+| --- | --- | --- | --- |
+| 1 | Generate reaches the code-register call | `action_9307` at `manager_misc2.pm:1355`; `jg_room_register` `:1383`; `jg_remote_register` `:1399`; route `Routes/manager_misc2.pm:60` | Owner/operator: Generate returns an 8-char code |
+| 2 | The pending poll stops 404ing | `action_9308` `manager_misc2.pm:1474`; `jg_remote_pending` `:1502`; `perl/junderground.pl:405-410` | Owner/operator: Waiting list shows a redeemed code; a direct signed `GET .../remote/requests` is 200 |
+| 3 | The new House logging names any failure | Landed as `v0.1.4230` after this draft: `jg_log_failure` in `perl/junderground.pl` and three step lines in `action_9307`; `t/520` pins it. A House older than that still hides the switch error. | Operator: a failed Generate names the method/path/http/error code in `~/manager.log` |
+| 4 | A test customer redeems a code and fetches `/v1/remote/session` | `router.ex:982-1006`; `remote.ex:98-184`; `docs/help/remote-access.md:16-18` | Staging smoke passes; the real public page/installer is a separate gap (below) |
+| 5 | Confirm works with the House's actual payload | House sends `''` (`perl/junderground.pl:419`); switch `read_json` rejects `""` (`router.ex:1283-1287`); test sends `{}` (`test/remote_http_test.exs:163`) | **Blocker** until fixed; see §3.4 |
+| 6 | Confirm joins the room and opens the viewer | `action_9309` `manager_misc2.pm:1531`; `jg_join` `:1578`; reply `:1594-1595` | Owner/operator: Confirm joins and the viewer opens |
+| 7 | TURN still reaches the agent | `/v1/meta` `turn.urls` (`router.ex:73-76`); `Turn.credentials` (`lib/junderground/turn.ex:14-40`); room grant `ice_servers` (`lib/junderground/rooms.ex:245`) | Owner/operator: a real media session uses the same TURN URLs/secret; realm stays coturn-side |
+| 8 | The public customer door exists | `/var/www/thejunderground/index.html` is a 498-byte placeholder with no `remote/redeem` form; `JG_REMOTE_DOWNLOAD_URL` default (`runtime.exs:27-29`) points at `/downloads/JawnOS-Remote-Agent-Setup.exe`, which is absent under `/var/www/thejunderground` | **Gap**; see below |
+
+**Public page and installer gap.** `3390687` is the switch API, not the customer
+front door. As inspected:
+
+- `https://thejunderground.com/` is `index.html` only, saying the switch is
+  "being set up", with a link to `/v1/meta`. It cannot accept a code.
+- There is no `/var/www/thejunderground/downloads/` and no
+  `JawnOS-Remote-Agent*.exe` anywhere in the inspected tree. The redeem reply's
+  `download` URL will 404.
+- The installer build/signing is documented in
+  `docs/remote-agent-installer.md:131-194`; publishing the built file to the web
+  root is an owner step outside both repos.
+
+Do not sign off "a test customer can redeem a code" on the switch routes alone.
+The API can pass every probe in §3 while the customer still has nowhere to type
+the code and nothing to download.
+
+**Logging gap.** Before `v0.1.4230`, a failed Generate
+shows the switch's error to the operator in the JSON reply, but
+`~/manager.log` does not name it. For a staging-first deploy that is especially
+unhelpful: the first failure ("the switch did not register the code") looks like
+a UI error, not a route 404. Land the logging change before acceptance, or make
+the operator read the network response.
+
+**Proxy/address check.** The switch derives the client address from
+`conn.remote_ip` (`router.ex:985`, `:1000`) and has no `Plug.RewriteOn` or
+`X-Forwarded-For` handling (none in `router.ex:1-31`). Production is reached
+through Caddy (`Caddyfile:3-4`), so every public request arrives from
+`127.0.0.1`. The staging smoke also talks to loopback and sees `127.0.0.1`, so it
+cannot catch this; test through Caddy or inject a trusted `X-Forwarded-For` after
+the rewrite is added. See §6.
+
+---
+
+## 6. Risks
+
+| Risk | Why it matters | Mitigation / check |
+| --- | --- | --- |
+| **Public door is not deployed** | `3390687` adds the API only; the domain root is a placeholder and the download URL has no file. Every customer flow fails after Generate, even though all route probes pass. | Publish the redeem page and the signed installer before calling the feature live; acceptance item 8. |
+| **Proxy collapses the client IP** | Caddy proxies to `127.0.0.1:4100`; the switch has no trusted-proxy rewrite, so `Remote.redeem`'s per-IP budget (`remote.ex:345-353`) is global (30 per 10 min), and `Remote.session`'s same-address check (`remote.ex:165`) is satisfied by any caller because everyone looks like `127.0.0.1`. The test that proves cross-address refusal sets `remote_ip` directly (`test/remote_http_test.exs:128-132`) and cannot catch this. | Add a trusted `Plug.RewriteOn, [:x_forwarded_for, …]` (Plug 1.20.3 is in `mix.lock`) or an equivalent verified-header rewrite. Safe only because the unit restricts ingress to loopback (`junderground.service:33-35`); add a test that passes `X-Forwarded-For` through the Router. |
+| **House confirm empty body** | The House sends `''`; `read_json` rejects `""`; live Confirm 422s while the suite is green. | Fix one side and add an empty-body test; §3.4. |
+| **DETS schema / one writer** | `remote.dets` is a `:set` with `{:code, code}` and `{:token, token}` keys and string-keyed maps (`remote.ex:20-28`, `:72-86`, `:131-143`). There is no schema version or migration; old rows without new fields would hit `prune`/`pending` assumptions. DETS is single-writer. | Start production empty; never point staging at `/var/lib/junderground`; if a future schema change lands, add a versioned key or migration and test an old row. |
+| **Two releases sharing a data dir** | Two BEAMs opening the same `remote.dets` corrupt it; `Remote.init` closes and reopens the named table (`remote.ex:47-54`). | Staging's `JG_DATA_DIR` is `/home/jg/junderground-staging/data`; verify with `readlink -f` and `readlink -f /var/lib/junderground` are different. Never copy one machine's DETS onto another. |
+| **Auth/clock window** | Signed calls are ±300 s (`auth.ex:24`); nonces are 300 s (`nonces.ex:12-30`); code expiry must be `> now` and `<= now + 8h` (`remote.ex:279-283`). A House clock off by >5 min makes every signed call `stale_timestamp`; a House clock ahead can make `expires` already in the past at the switch. | Check `timedatectl`/`chronyc tracking` on the House and switch before acceptance. The switch and House are different hosts; staging on the switch does not test the House clock. |
+| **Route surface grew publicly** | Five routes, two public (`/v1/remote/redeem`, `/v1/remote/session`), exposed by Caddy's `/v1/*` catch-all. Redeem is unauthenticated; session is a bearer token in the query string. | Accept by design; confirm Caddy access logs do not retain `?t=` (there is no `log` directive in `Caddyfile:1-16`, but Caddy's default journal logging should be checked). Do not log the token in the switch. |
+| **Version is not a build id** | `1d251da` and `3390687` both report `0.1.17`; the release dir name and `/v1/meta` cannot distinguish them. | Always record and compare the git sha; use route probes after restart. |
+| **In-place release / rollback** | There is no symlink. `mix release --overwrite` replaces the release in place, and the unit's `ExecStart` path is fixed. | Save the pre-deploy release tarball and sha (§4.2); roll back by tarball or git ref (§4.5). |
+
+**Biggest risk.** The switch can be promoted and pass every route probe while
+the customer-facing door is still missing: the domain root is a placeholder, the
+download URL has no file, and the House's Confirm has an empty-body mismatch
+that the suite does not catch. Treat the public page/installer and the
+empty-body confirm fix as part of "done", not as switch follow-ups.
+
+---
+
+## 7. Owner steps / what this draft could not verify
+
+- Full `mix test` on `3390687` (the commit message reports 158 tests, 0
+  failures; this runbook did not run it).
+- GitHub auth as `jg` for a fresh clone (`/home/jg/.ssh/id_ed25519` exists; the
+  production checkout already fetches from the same origin).
+- coturn's `realm` value (the file `/etc/turnserver.conf` is root:turnserver
+  0640 and contains the shared secret; it was not read).
+- Caddy's access-log retention of `?t=` tokens.
+- The actual public redeem page and agent installer (both absent from the
+  inspected tree).
+- The logging change: landed on `working` as `v0.1.4230` after this draft was
+  written; it is not part of the switch commit `3390687`, so deploy the House at
+  or after `v0.1.4230` to see switch errors in `~/manager.log`.
+
