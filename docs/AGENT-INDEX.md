@@ -131,7 +131,7 @@ docs/AGENTS-landing.md  6 headings
 docs/API.md  60 headings
 docs/CHAT-ADMIN.md  14 headings
 docs/SFU.md  7 headings
-docs/deploy-remote-access.md  24 headings
+docs/deploy-remote-access.md  25 headings
 docs/help/README.md  1 headings
 docs/help/admin-and-errors.md  1 headings
 docs/help/admission.md  1 headings

@@ -664,6 +664,30 @@ Verify rollback: `/v1/meta` `version` is `0.1.16`, the House remote probes are
 code ignores it, and a later forward deploy can reuse it (or start fresh, since
 the staging data was separate).
 
+### 4.6 Trusted proxy and the rollback kit
+
+**Trusted proxy.** Caddy is the only public door and the switch listens on
+loopback. `router.ex:29` runs `plug(:forwarded_ip)` after `Plug.Logger` and
+before `:match`; `router.ex:1049-1090` rewrites `conn.remote_ip` from
+`X-Forwarded-For` **only when the peer is loopback**, taking the **rightmost**
+entry — the hop Caddy appended. A non-loopback peer's header is ignored, and an
+absent or unparseable value leaves the socket address in place, so the redeem
+budget and the same-address session check still key on a real address.
+`Plug.RewriteOn` was rejected because it takes the **leftmost** value, which the
+client supplies itself. `test/remote_http_test.exs:215` (per-forwarded-IP
+budget), `:224` (same-address binding), `:235` (IPv6) and `:249` (non-loopback
+header ignored) pin the rule. Caddy sets `X-Forwarded-For` by default, so no
+Caddyfile change was needed. **Caution:** another proxy in front of Caddy (e.g.
+Cloudflare) changes the rightmost hop; add it with its own trusted-proxy/header
+handling rather than assuming this rule still holds.
+
+**Rollback kit.** §4.2 captured `/home/jg/backups/jg-predeploy.sha` and
+`/home/jg/backups/jg-rel-<short>.tar.gz` before the trusted-proxy deploy. For
+this deploy the sha file holds `acf8c74` (routes + runbook) and the tarball is
+`jg-rel-acf8c74.tar.gz`, while production now runs `26dc52f` (the trusted-proxy
+landing). Roll back with either §4.5 path (B restores `jg-rel-acf8c74.tar.gz`).
+`remote.dets` is additive and is **not** restored.
+
 ---
 
 ## 5. House-side acceptance checklist
