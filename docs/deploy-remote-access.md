@@ -423,13 +423,10 @@ defmodule Smoke do
 
     confirm_path = "/v1/houses/#{handle}/remote/requests/#{code}/confirm"
 
-    # The House sends an empty body today (perl/junderground.pl:419); the switch
-    # test sends "{}" (test/remote_http_test.exs:163). Record which one works.
-    case post(confirm_path, "", signed("POST", confirm_path, "", handle, priv)) do
-      {200, _} -> IO.puts("confirm accepted the House's empty body")
-      {422, _} -> IO.puts("BLOCKER: confirm rejected the House's empty body")
-      other -> IO.inspect(other, label: "confirm empty body")
-    end
+    # The House sends and signs "{}" (v0.1.4232); the switch's read_json
+    # rejects an empty body, so that is the only form that works.
+    {422, _} = post(confirm_path, "", signed("POST", confirm_path, "", handle, priv))
+    IO.puts("confirm rejects an empty body, as read_json requires")
 
     {200, _} = post(confirm_path, "{}", signed("POST", confirm_path, "{}", handle, priv))
     IO.puts("confirmed with {}")
@@ -457,23 +454,19 @@ This exercises all five routes. A pass prints a house, a code, a redeemed
 token, a session with room/pass, one pending request, and an empty pending list
 after confirm. It writes a new house and code into the **staging** data dir.
 
-### 3.4 The confirm-body mismatch is a real blocker
+### 3.4 The confirm body (fixed in v0.1.4232)
 
-- House: `jg_remote_confirm` sends an empty body
-  (`perl/junderground.pl:414-420`, specifically `''` at `:419`).
-- Switch: `POST .../confirm` calls `read_json/1` (`router.ex:1019`), and
-  `read_json` rejects empty input (`router.ex:1283-1297`). In Elixir 1.18,
-  `JSON.decode("")` returns `{:error, {:unexpected_end, 0}}`, so the House's
-  confirm is a 422 `bad_json` before `Auth.verify` runs.
-- The switch test passes because it sends `{}`
-  (`test/remote_http_test.exs:163`), not `""`.
+- Before `v0.1.4232`, the House's `jg_remote_confirm` sent an empty body.
+- The switch's `POST .../confirm` calls `read_json/1` (`router.ex:1019`), and
+  `read_json` rejects empty input (`router.ex:1283-1297`), so the live Confirm
+  was a 422 `bad_json` before `Auth.verify` ran, even though the switch's own
+  test was green (it sends `{}`, `test/remote_http_test.exs:163`).
+- The House now sends and signs the literal `{}`
+  (`perl/junderground.pl:jg_remote_confirm`), and `t/520` pins it.
 
-This means the live House **Confirm** will fail even though `mix test` is green.
-Fix it in the same change that lands the feature, with a test that posts an
-empty body to the confirm route. The minimal House-side fix is to send
-`$jg_json->encode({})` from `jg_remote_confirm` and sign that body; the
-switch-side fix is to treat an empty body as `%{}` for this route (or globally).
-Do not declare acceptance until the live signed empty-body check passes.
+The staging smoke still proves both directions: the switch rejects `""` and
+accepts `{}`. Do not declare acceptance until the live signed `{}` check
+passes.
 
 ### 3.5 Confirm the DETS file
 
@@ -684,7 +677,7 @@ be true. "Owner step" means it cannot be proven from this read-only inspection.
 | 2 | The pending poll stops 404ing | `action_9308` `manager_misc2.pm:1474`; `jg_remote_pending` `:1502`; `perl/junderground.pl:405-410` | Owner/operator: Waiting list shows a redeemed code; a direct signed `GET .../remote/requests` is 200 |
 | 3 | The new House logging names any failure | Landed as `v0.1.4230` after this draft: `jg_log_failure` in `perl/junderground.pl` and three step lines in `action_9307`; `t/520` pins it. A House older than that still hides the switch error. | Operator: a failed Generate names the method/path/http/error code in `~/manager.log` |
 | 4 | A test customer redeems a code and fetches `/v1/remote/session` | `router.ex:982-1006`; `remote.ex:98-184`; `docs/help/remote-access.md:16-18` | Staging smoke passes; the real public page/installer is a separate gap (below) |
-| 5 | Confirm works with the House's actual payload | House sends `''` (`perl/junderground.pl:419`); switch `read_json` rejects `""` (`router.ex:1283-1287`); test sends `{}` (`test/remote_http_test.exs:163`) | **Blocker** until fixed; see §3.4 |
+| 5 | Confirm works with the House's actual payload | Fixed in `v0.1.4232`: House sends and signs `{}`; `t/520` pins it. The switch rejects `""` (`router.ex:1283-1287`). | Staging smoke: empty rejected, `{}` accepted; owner: live Confirm joins |
 | 6 | Confirm joins the room and opens the viewer | `action_9309` `manager_misc2.pm:1531`; `jg_join` `:1578`; reply `:1594-1595` | Owner/operator: Confirm joins and the viewer opens |
 | 7 | TURN still reaches the agent | `/v1/meta` `turn.urls` (`router.ex:73-76`); `Turn.credentials` (`lib/junderground/turn.ex:14-40`); room grant `ice_servers` (`lib/junderground/rooms.ex:245`) | Owner/operator: a real media session uses the same TURN URLs/secret; realm stays coturn-side |
 | 8 | The public customer door exists | `/var/www/thejunderground/index.html` is a 498-byte placeholder with no `remote/redeem` form; `JG_REMOTE_DOWNLOAD_URL` default (`runtime.exs:27-29`) points at `/downloads/JawnOS-Remote-Agent-Setup.exe`, which is absent under `/var/www/thejunderground` | **Gap**; see below |
@@ -728,7 +721,7 @@ the rewrite is added. See §6.
 | --- | --- | --- |
 | **Public door is not deployed** | `3390687` adds the API only; the domain root is a placeholder and the download URL has no file. Every customer flow fails after Generate, even though all route probes pass. | Publish the redeem page and the signed installer before calling the feature live; acceptance item 8. |
 | **Proxy collapses the client IP** | Caddy proxies to `127.0.0.1:4100`; the switch has no trusted-proxy rewrite, so `Remote.redeem`'s per-IP budget (`remote.ex:345-353`) is global (30 per 10 min), and `Remote.session`'s same-address check (`remote.ex:165`) is satisfied by any caller because everyone looks like `127.0.0.1`. The test that proves cross-address refusal sets `remote_ip` directly (`test/remote_http_test.exs:128-132`) and cannot catch this. | Add a trusted `Plug.RewriteOn, [:x_forwarded_for, …]` (Plug 1.20.3 is in `mix.lock`) or an equivalent verified-header rewrite. Safe only because the unit restricts ingress to loopback (`junderground.service:33-35`); add a test that passes `X-Forwarded-For` through the Router. |
-| **House confirm empty body** | The House sends `''`; `read_json` rejects `""`; live Confirm 422s while the suite is green. | Fix one side and add an empty-body test; §3.4. |
+| **House confirm body** | Fixed in `v0.1.4232` (House sends `{}`); a House older than that still 422s live while its suite is green. | Deploy the House at or after `v0.1.4232`; §3.4. |
 | **DETS schema / one writer** | `remote.dets` is a `:set` with `{:code, code}` and `{:token, token}` keys and string-keyed maps (`remote.ex:20-28`, `:72-86`, `:131-143`). There is no schema version or migration; old rows without new fields would hit `prune`/`pending` assumptions. DETS is single-writer. | Start production empty; never point staging at `/var/lib/junderground`; if a future schema change lands, add a versioned key or migration and test an old row. |
 | **Two releases sharing a data dir** | Two BEAMs opening the same `remote.dets` corrupt it; `Remote.init` closes and reopens the named table (`remote.ex:47-54`). | Staging's `JG_DATA_DIR` is `/home/jg/junderground-staging/data`; verify with `readlink -f` and `readlink -f /var/lib/junderground` are different. Never copy one machine's DETS onto another. |
 | **Auth/clock window** | Signed calls are ±300 s (`auth.ex:24`); nonces are 300 s (`nonces.ex:12-30`); code expiry must be `> now` and `<= now + 8h` (`remote.ex:279-283`). A House clock off by >5 min makes every signed call `stale_timestamp`; a House clock ahead can make `expires` already in the past at the switch. | Check `timedatectl`/`chronyc tracking` on the House and switch before acceptance. The switch and House are different hosts; staging on the switch does not test the House clock. |
@@ -737,10 +730,10 @@ the rewrite is added. See §6.
 | **In-place release / rollback** | There is no symlink. `mix release --overwrite` replaces the release in place, and the unit's `ExecStart` path is fixed. | Save the pre-deploy release tarball and sha (§4.2); roll back by tarball or git ref (§4.5). |
 
 **Biggest risk.** The switch can be promoted and pass every route probe while
-the customer-facing door is still missing: the domain root is a placeholder, the
-download URL has no file, and the House's Confirm has an empty-body mismatch
-that the suite does not catch. Treat the public page/installer and the
-empty-body confirm fix as part of "done", not as switch follow-ups.
+the customer-facing door is still missing: the domain root is a placeholder and
+the download URL has no file. Treat the public page and installer as part of
+"done", not as switch follow-ups. (The House's Confirm body was fixed in
+`v0.1.4232`; deploy the House at or after it.)
 
 ---
 
