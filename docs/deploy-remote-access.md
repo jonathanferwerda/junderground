@@ -31,7 +31,8 @@ both print secrets.
 
 > Since this table was written, the routes were promoted and deployed
 > (`26dc52f`), the customer door was published, and the trusted-proxy fix landed;
-> see §4.6 and §5.
+> see §4.6 and §5. The customer-initiated help routes landed in `0502c51`; see
+> §4.7.
 
 Two version traps:
 
@@ -684,11 +685,46 @@ Cloudflare) changes the rightmost hop; add it with its own trusted-proxy/header
 handling rather than assuming this rule still holds.
 
 **Rollback kit.** §4.2 captured `/home/jg/backups/jg-predeploy.sha` and
-`/home/jg/backups/jg-rel-<short>.tar.gz` before the trusted-proxy deploy. For
-this deploy the sha file holds `acf8c74` (routes + runbook) and the tarball is
-`jg-rel-acf8c74.tar.gz`, while production now runs `26dc52f` (the trusted-proxy
-landing). Roll back with either §4.5 path (B restores `jg-rel-acf8c74.tar.gz`).
-`remote.dets` is additive and is **not** restored.
+`/home/jg/backups/jg-rel-<short>.tar.gz` before the trusted-proxy deploy. The
+help deploy captured `26dc52fe9070dcd245aba85ccd7f9c033b6d9b21` in
+`/home/jg/junderground-last-good.sha` and the matching release tarball in
+`/home/jg/junderground-release-26dc52fe9070dcd245aba85ccd7f9c033b6d9b21.tar.gz`.
+Roll back with either §4.5 path (B restores that tarball into
+`_build/prod/rel`). `remote.dets` and `help.dets` are additive and are **not**
+restored.
+
+---
+
+### 4.7 Customer-initiated help (`0502c51`)
+
+This landing reverses the direction: the installed agent mints, the House
+redeems.
+
+- `POST /v1/remote/help` is anonymous and rate limited per caller address. It
+  returns the one-use code, the switch-owned waiting room, and the agent grant.
+  **Never print or log `code`, `agent_pass` or the grant in the WebSocket URL.**
+  Probe only the shape (presence of keys, code alphabet, `wss` scheme), not the
+  values.
+- `POST /v1/remote/help/redeem` is House-signed. It requires an approved, live
+  House, consumes the code once, and returns the viewer grant plus the House's
+  display name. A live redeem needs a House key; if the operator cannot supply
+  one, leave that probe to the House agent.
+- The waiting room belongs to the switch's own unlisted `help` directory entry
+  (`JG_HELP_HANDLE`, default `help`), signed by `data/server.key`. `Help` stores
+  only code, room, agent `jti` and expiries in `help.dets`. Code lifetime is five
+  minutes; room, agent and viewer lifetime is ten. The agent grant is spent by
+  its first WebSocket join; every grant's `jti` is revocable through `Rooms`.
+- If `JG_HELP_HANDLE` is already owned by a different key, the switch logs one
+  warning at boot and mint answers `403 not_admitted`; it never claims the
+  handle.
+
+Health after the restart (all three are key-free):
+
+```sh
+curl -sS -o /dev/null -w 'meta %{http_code}\n' https://thejunderground.com/v1/meta
+curl -sS -o /dev/null -w 'dev %{http_code}\n' https://thejunderground.com/v1/houses/dev
+# Mint shape only; pipe the body straight into a check that does not echo it.
+```
 
 ---
 
