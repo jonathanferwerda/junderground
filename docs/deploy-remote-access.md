@@ -29,6 +29,10 @@ both print secrets.
 | remote routes | absent (`/v1/meta` features has no `remote`) | present | absent |
 | service | `junderground.service` active, `PORT=4100` | staging `junderground-staging.service`, `PORT=4200` | — |
 
+> Since this table was written, the routes were promoted and deployed
+> (`26dc52f`), the customer door was published, and the trusted-proxy fix landed;
+> see §4.6 and §5.
+
 Two version traps:
 
 - `1d251da` and `3390687` both report `0.1.17`, and both have
@@ -68,10 +72,8 @@ Two version traps:
 - **The commit adds five routes, not three.** The three House-signed routes are
   the ones the House calls; the two public routes are the customer/agent rail.
 - **This commit does not add the public page or the installer.** The domain root
-  `/var/www/thejunderground/` contains only `index.html` (498 bytes), a
-  placeholder with no `remote/redeem` form and no `/downloads/` directory. The
-  default download URL therefore 404s until someone publishes the page and the
-  agent build. See §5.
+  was a placeholder at the time; the page and installer are published separately
+  (see §5), and the default download URL now resolves.
 
 ---
 
@@ -692,7 +694,7 @@ landing). Roll back with either §4.5 path (B restores `jg-rel-acf8c74.tar.gz`).
 
 ## 5. House-side acceptance checklist
 
-Run this after production is on `3390687`; each item names the source that must
+Run this after production is on the promoted sha (`26dc52f` or later); each item names the source that must
 be true. "Owner step" means it cannot be proven from this read-only inspection.
 
 | # | Check | Source / evidence | Status |
@@ -700,27 +702,23 @@ be true. "Owner step" means it cannot be proven from this read-only inspection.
 | 1 | Generate reaches the code-register call | `action_9307` at `manager_misc2.pm:1355`; `jg_room_register` `:1383`; `jg_remote_register` `:1399`; route `Routes/manager_misc2.pm:60` | Owner/operator: Generate returns an 8-char code |
 | 2 | The pending poll stops 404ing | `action_9308` `manager_misc2.pm:1474`; `jg_remote_pending` `:1502`; `perl/junderground.pl:405-410` | Owner/operator: Waiting list shows a redeemed code; a direct signed `GET .../remote/requests` is 200 |
 | 3 | The new House logging names any failure | Landed as `v0.1.4230` after this draft: `jg_log_failure` in `perl/junderground.pl` and three step lines in `action_9307`; `t/520` pins it. A House older than that still hides the switch error. | Operator: a failed Generate names the method/path/http/error code in `~/manager.log` |
-| 4 | A test customer redeems a code and fetches `/v1/remote/session` | `router.ex:982-1006`; `remote.ex:98-184`; `docs/help/remote-access.md:16-18` | Staging smoke passes; the real public page/installer is a separate gap (below) |
+| 4 | A test customer redeems a code and fetches `/v1/remote/session` | `router.ex:982-1006`; `remote.ex:98-184`; `docs/help/remote-access.md:16-18` | Staging smoke passes; the public page and installer are now published (item 8) |
 | 5 | Confirm works with the House's actual payload | Fixed in `v0.1.4232`: House sends and signs `{}`; `t/520` pins it. The switch rejects `""` (`router.ex:1283-1287`). | Staging smoke: empty rejected, `{}` accepted; owner: live Confirm joins |
 | 6 | Confirm joins the room and opens the viewer | `action_9309` `manager_misc2.pm:1531`; `jg_join` `:1578`; reply `:1594-1595` | Owner/operator: Confirm joins and the viewer opens |
 | 7 | TURN still reaches the agent | `/v1/meta` `turn.urls` (`router.ex:73-76`); `Turn.credentials` (`lib/junderground/turn.ex:14-40`); room grant `ice_servers` (`lib/junderground/rooms.ex:245`) | Owner/operator: a real media session uses the same TURN URLs/secret; realm stays coturn-side |
-| 8 | The public customer door exists | `/var/www/thejunderground/index.html` is a 498-byte placeholder with no `remote/redeem` form; `JG_REMOTE_DOWNLOAD_URL` default (`runtime.exs:27-29`) points at `/downloads/JawnOS-Remote-Agent-Setup.exe`, which is absent under `/var/www/thejunderground` | **Gap**; see below |
+| 8 | The public customer door exists | `https://thejunderground.com/` has the Remote desktop card, the `/remote` code form and `/downloads/JawnOS-Remote-Agent-Setup.exe`; `jawnos.ca` links to `/remote` | **Published**; installer unsigned (CA cert pending) |
 
-**Public page and installer gap.** `3390687` is the switch API, not the customer
-front door. As inspected:
+**Public page and installer (published).** `3390687` is the switch API; the
+customer front door is published separately:
 
-- `https://thejunderground.com/` is `index.html` only, saying the switch is
-  "being set up", with a link to `/v1/meta`. It cannot accept a code.
-- There is no `/var/www/thejunderground/downloads/` and no
-  `JawnOS-Remote-Agent*.exe` anywhere in the inspected tree. The redeem reply's
-  `download` URL will 404.
-- The installer build/signing is documented in
-  `docs/remote-agent-installer.md:131-194`; publishing the built file to the web
-  root is an owner step outside both repos.
-
-Do not sign off "a test customer can redeem a code" on the switch routes alone.
-The API can pass every probe in §3 while the customer still has nowhere to type
-the code and nothing to download.
+- `https://thejunderground.com/` has a **Remote desktop** card linking to
+  `/remote`, a dependency-free code-entry page that POSTs `/v1/remote/redeem`
+  and saves the download as `JawnOS-Remote-Agent-<token>.exe`.
+- `/downloads/JawnOS-Remote-Agent-Setup.exe` is published (Inno build of the
+  v0.1.4230 agent/launcher) and matches the default `JG_REMOTE_DOWNLOAD_URL`.
+- `jawnos.ca` links to `/remote` from its nav, hero and remote-agent card.
+- The installer is **unsigned** (only the test cert exists on the build VM), so
+  SmartScreen warns until a CA-issued OV/EV certificate signs it.
 
 **Logging gap.** Before `v0.1.4230`, a failed Generate
 shows the switch's error to the operator in the JSON reply, but
@@ -729,13 +727,11 @@ unhelpful: the first failure ("the switch did not register the code") looks like
 a UI error, not a route 404. Land the logging change before acceptance, or make
 the operator read the network response.
 
-**Proxy/address check.** The switch derives the client address from
-`conn.remote_ip` (`router.ex:985`, `:1000`) and has no `Plug.RewriteOn` or
-`X-Forwarded-For` handling (none in `router.ex:1-31`). Production is reached
-through Caddy (`Caddyfile:3-4`), so every public request arrives from
-`127.0.0.1`. The staging smoke also talks to loopback and sees `127.0.0.1`, so it
-cannot catch this; test through Caddy or inject a trusted `X-Forwarded-For` after
-the rewrite is added. See §6.
+**Proxy/address check.** Fixed in `26dc52f`: `router.ex:29` runs `:forwarded_ip`
+and `router.ex:1049-1090` rewrites `conn.remote_ip` from the **rightmost**
+`X-Forwarded-For` hop only when the peer is loopback (Caddy); a non-loopback
+header is ignored. The staging smoke still talks to loopback, so it exercises the
+direct path, not Caddy's header. See §4.6.
 
 ---
 
@@ -743,8 +739,8 @@ the rewrite is added. See §6.
 
 | Risk | Why it matters | Mitigation / check |
 | --- | --- | --- |
-| **Public door is not deployed** | `3390687` adds the API only; the domain root is a placeholder and the download URL has no file. Every customer flow fails after Generate, even though all route probes pass. | Publish the redeem page and the signed installer before calling the feature live; acceptance item 8. |
-| **Proxy collapses the client IP** | Caddy proxies to `127.0.0.1:4100`; the switch has no trusted-proxy rewrite, so `Remote.redeem`'s per-IP budget (`remote.ex:345-353`) is global (30 per 10 min), and `Remote.session`'s same-address check (`remote.ex:165`) is satisfied by any caller because everyone looks like `127.0.0.1`. The test that proves cross-address refusal sets `remote_ip` directly (`test/remote_http_test.exs:128-132`) and cannot catch this. | Add a trusted `Plug.RewriteOn, [:x_forwarded_for, …]` (Plug 1.20.3 is in `mix.lock`) or an equivalent verified-header rewrite. Safe only because the unit restricts ingress to loopback (`junderground.service:33-35`); add a test that passes `X-Forwarded-For` through the Router. |
+| **Public door / installer** | The homepage, `/remote` form and installer are published; the installer is **unsigned** (test cert only), so SmartScreen warns. | Sign with a CA-issued OV/EV certificate for trust; keep the page and installer in sync with `JG_REMOTE_DOWNLOAD_URL`. |
+| **Proxy/client IP** | Fixed in `26dc52f`: `router.ex:29` runs `:forwarded_ip`, which trusts `X-Forwarded-For` only from a loopback peer and takes the rightmost (Caddy's) hop, so the redeem budget and same-address check key on the real client. | If another proxy (e.g. Cloudflare) is placed in front of Caddy, the rightmost hop becomes that proxy's address; add trusted-proxy handling. See §4.6. |
 | **House confirm body** | Fixed in `v0.1.4232` (House sends `{}`); a House older than that still 422s live while its suite is green. | Deploy the House at or after `v0.1.4232`; §3.4. |
 | **DETS schema / one writer** | `remote.dets` is a `:set` with `{:code, code}` and `{:token, token}` keys and string-keyed maps (`remote.ex:20-28`, `:72-86`, `:131-143`). There is no schema version or migration; old rows without new fields would hit `prune`/`pending` assumptions. DETS is single-writer. | Start production empty; never point staging at `/var/lib/junderground`; if a future schema change lands, add a versioned key or migration and test an old row. |
 | **Two releases sharing a data dir** | Two BEAMs opening the same `remote.dets` corrupt it; `Remote.init` closes and reopens the named table (`remote.ex:47-54`). | Staging's `JG_DATA_DIR` is `/home/jg/junderground-staging/data`; verify with `readlink -f` and `readlink -f /var/lib/junderground` are different. Never copy one machine's DETS onto another. |
@@ -753,11 +749,11 @@ the rewrite is added. See §6.
 | **Version is not a build id** | `1d251da` and `3390687` both report `0.1.17`; the release dir name and `/v1/meta` cannot distinguish them. | Always record and compare the git sha; use route probes after restart. |
 | **In-place release / rollback** | There is no symlink. `mix release --overwrite` replaces the release in place, and the unit's `ExecStart` path is fixed. | Save the pre-deploy release tarball and sha (§4.2); roll back by tarball or git ref (§4.5). |
 
-**Biggest risk.** The switch can be promoted and pass every route probe while
-the customer-facing door is still missing: the domain root is a placeholder and
-the download URL has no file. Treat the public page and installer as part of
-"done", not as switch follow-ups. (The House's Confirm body was fixed in
-`v0.1.4232`; deploy the House at or after it.)
+**Biggest risk.** The customer door is published, but the installer is
+**unsigned** (only the test cert exists on the build VM), so SmartScreen warns
+"unknown publisher". A CA-issued OV/EV code-signing certificate is the real fix;
+signing with the test cert proves the path but not trust. (The House's Confirm
+body was fixed in `v0.1.4232`; deploy the House at or after it.)
 
 ---
 
@@ -770,8 +766,8 @@ the download URL has no file. Treat the public page and installer as part of
 - coturn's `realm` value (the file `/etc/turnserver.conf` is root:turnserver
   0640 and contains the shared secret; it was not read).
 - Caddy's access-log retention of `?t=` tokens.
-- The actual public redeem page and agent installer (both absent from the
-  inspected tree).
+- The customer page and installer are published; signing the installer with a
+  CA-issued certificate remains the trust step.
 - The logging change: landed on `working` as `v0.1.4230` after this draft was
   written; it is not part of the switch commit `3390687`, so deploy the House at
   or after `v0.1.4230` to see switch errors in `~/manager.log`.
