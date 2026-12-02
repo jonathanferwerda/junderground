@@ -15,6 +15,7 @@ defmodule Junderground.Application do
           {Junderground.Lexicon, []},
           {Junderground.Rentals, []},
           {Junderground.Rooms, []},
+          {Junderground.Help, []},
           {Junderground.Peers, []},
           Junderground.Presence,
           Junderground.Signaling,

@@ -14,9 +14,9 @@ defmodule JGTool.HelpAuditTest do
 
     assert report["failures"] == []
     assert report["topics"] == 9
-    assert report["routes"] == 59
-    assert report["settings"] == 22
-    assert report["stores"] == 10
+    assert report["routes"] == 61
+    assert report["settings"] == 23
+    assert report["stores"] == 11
   end
 
   test "the quiet form hides the coverage summary" do

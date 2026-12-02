@@ -6,6 +6,7 @@ if config_env() != :test do
     data_dir: System.get_env("JG_DATA_DIR") || "data",
     language: System.get_env("JG_LANGUAGE") || "en",
     public_url: System.get_env("JG_PUBLIC_URL") || "http://localhost:4100",
+    help_handle: System.get_env("JG_HELP_HANDLE") || "help",
     grant_ttl: String.to_integer(System.get_env("JG_GRANT_TTL") || "900"),
     admin_keys: (System.get_env("JG_ADMIN_KEYS") || "") |> String.split(",", trim: true),
     auto_approve: System.get_env("JG_AUTO_APPROVE") == "1",

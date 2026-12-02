@@ -13,6 +13,7 @@ defmodule Junderground.Router do
     Auth,
     Constructs,
     Directory,
+    Help,
     Lexicon,
     Peers,
     Presence,
@@ -605,7 +606,8 @@ defmodule Junderground.Router do
     with true <- websocket?(conn) || {:error, :not_websocket},
          {:ok, payload} <- Rooms.verify_grant(token),
          :ok <- grant_room(payload, handle, room),
-         :ok <- grant_join(payload) do
+         :ok <- grant_join(payload),
+         :ok <- consume_help_agent(payload) do
       WebSockAdapter.upgrade(
         conn,
         Junderground.Signaling.Socket,
@@ -615,6 +617,7 @@ defmodule Junderground.Router do
           room: room,
           jti: payload["jti"],
           subject: payload["sub"],
+          name: payload["name"] || "",
           role: payload["role"] || "guest",
           caps: payload["caps"] || []
         },
@@ -1032,6 +1035,40 @@ defmodule Junderground.Router do
     end
   end
 
+  # ---- customer-initiated remote help ----------------------------------
+  # An anonymous installed agent mints a code and a switch-owned waiting room.
+  # The customer reads the code to an operator, whose approved House redeems it
+  # over its signed rail and joins as the viewer. The switch relays signaling
+  # only: it creates no viewer at mint and never stores media or a house key.
+
+  post "/v1/remote/help" do
+    ip = conn.remote_ip |> :inet.ntoa() |> to_string()
+
+    case Help.mint(ip) do
+      {:ok, reply} -> json(conn, 200, Map.put(reply, "ok", true))
+      {:error, reason} -> fail(conn, reason)
+    end
+  end
+
+  post "/v1/remote/help/redeem" do
+    case read_json(conn) do
+      {:ok, conn, raw, body} ->
+        with {:ok, requester} <- Auth.verify(conn, raw) do
+          ip = conn.remote_ip |> :inet.ntoa() |> to_string()
+
+          case Help.redeem(body["code"], requester.handle, ip) do
+            {:ok, reply} -> json(conn, 200, Map.put(reply, "ok", true))
+            {:error, reason} -> fail(conn, reason)
+          end
+        else
+          {:error, reason} -> fail(conn, reason)
+        end
+
+      {:error, conn, reason} ->
+        fail(conn, reason)
+    end
+  end
+
   match _ do
     fail(conn, :not_found)
   end
@@ -1302,6 +1339,13 @@ defmodule Junderground.Router do
     if "join" in (payload["caps"] || []), do: :ok, else: {:error, :forbidden}
   end
 
+  # A help agent grant is spent by its first join. A viewer grant is not.
+  defp consume_help_agent(%{"kind" => "help_agent", "room" => room, "jti" => jti}) do
+    Help.consume_agent(room, jti)
+  end
+
+  defp consume_help_agent(_payload), do: :ok
+
   defp grant_room(%{"room" => value}, handle, room) do
     if value == handle <> "/" <> room, do: :ok, else: {:error, :wrong_room}
   end
@@ -1364,6 +1408,7 @@ defmodule Junderground.Router do
   defp status_for(:missing_auth), do: 401
   defp status_for(:stale_timestamp), do: 401
   defp status_for(:bad_timestamp), do: 401
+  defp status_for(:bad_signature), do: 401
   defp status_for(:forbidden), do: 403
   defp status_for(:not_admin), do: 403
   defp status_for(:not_admitted), do: 403

@@ -76,6 +76,19 @@ defmodule Junderground.Rooms do
     GenServer.call(__MODULE__, {:grant, handle, room, requester, body})
   end
 
+  @doc """
+  Mint a grant for a switch-owned help room.
+
+  The help flow has no House requester to clamp: the switch owns the waiting
+  room and hands the agent a publish grant and the redeemed House a viewer
+  grant. This is deliberately narrower than `grant/4` and refuses any room
+  whose record is not signed by this switch's own key. The caller stores the
+  `jti` to spend the agent grant once and to revoke it like any other grant.
+  """
+  def help_grant(handle, room, fields) when is_map(fields) do
+    GenServer.call(__MODULE__, {:help_grant, handle, room, fields})
+  end
+
   def revoke(handle, room, requester, jti, expires) do
     GenServer.call(__MODULE__, {:revoke, handle, room, requester, jti, expires})
   end
@@ -244,6 +257,51 @@ defmodule Junderground.Rooms do
            "expires" => expires,
            "ice_servers" => Turn.credentials(requester.handle, max(expires - now, 0)),
            "media" => Sfu.media(head["record"], Sfu.peer_count(handle <> "/" <> room))
+         }}
+      end
+
+    {:reply, reply, state}
+  end
+
+  def handle_call({:help_grant, handle, room, fields}, _from, state) do
+    reply =
+      with {:ok, head} <- fetch(handle, room),
+           :ok <- room_state(head),
+           :ok <- switch_owned(head),
+           {:ok, sub} <- help_subject(fields["sub"]),
+           {:ok, caps} <- help_caps(fields["caps"]),
+           {:ok, kind} <- help_kind(fields["kind"]),
+           {:ok, name} <- help_name(fields["name"]),
+           {:ok, expires} <- help_expiry(fields["ttl"], head) do
+        now = System.system_time(:second)
+
+        payload =
+          %{
+            "format" => "junderground-grant",
+            "version" => 1,
+            "iss" => Application.get_env(:junderground, :public_url, "http://localhost:4100"),
+            "room" => handle <> "/" <> room,
+            "room_key" => head["room_key"],
+            "sub" => sub,
+            "caps" => caps,
+            "iat" => now,
+            "exp" => expires,
+            "epoch" => Admission.epoch(handle),
+            "role" => "guest",
+            "ticketed" => "no",
+            "kind" => kind,
+            "jti" => random_id()
+          }
+          |> maybe_help_name(name)
+
+        {:ok,
+         %{
+           "grant" => Token.mint(payload, ServerKey.private()),
+           "jti" => payload["jti"],
+           "expires" => expires,
+           "subject" => sub,
+           "caps" => caps,
+           "room" => payload["room"]
          }}
       end
 
@@ -815,6 +873,61 @@ defmodule Junderground.Rooms do
   defp owner_only(record, requester) do
     if requester.handle == record["handle"], do: :ok, else: {:error, :forbidden}
   end
+
+  # ---- switch-owned help grants ------------------------------------------
+
+  @help_kinds ~w(help_agent help_viewer)
+  @max_help_name 200
+
+  defp switch_owned(head) do
+    if head["record"]["pubkey"] == ServerKey.public_b64(),
+      do: :ok,
+      else: {:error, :forbidden}
+  end
+
+  defp help_subject(sub) when is_binary(sub) and byte_size(sub) > 0 and byte_size(sub) <= 64 do
+    if String.match?(sub, ~r/[[:cntrl:]]/), do: {:error, :bad_subject}, else: {:ok, sub}
+  end
+
+  defp help_subject(_), do: {:error, :bad_subject}
+
+  defp help_caps(caps) when is_list(caps) do
+    caps = Enum.uniq(caps)
+
+    if Enum.all?(caps, &(&1 in @caps)) and "join" in caps do
+      {:ok, Enum.sort(caps)}
+    else
+      {:error, :bad_cap}
+    end
+  end
+
+  defp help_caps(_), do: {:error, :bad_cap}
+
+  defp help_kind(kind) when kind in @help_kinds, do: {:ok, kind}
+  defp help_kind(_), do: {:error, :bad_kind}
+
+  defp help_name(nil), do: {:ok, ""}
+
+  defp help_name(name) when is_binary(name) and byte_size(name) <= @max_help_name do
+    if String.match?(name, ~r/[[:cntrl:]]/),
+      do: {:error, :bad_name},
+      else: {:ok, String.trim(name)}
+  end
+
+  defp help_name(_), do: {:error, :bad_name}
+
+  defp help_expiry(ttl, head) when is_integer(ttl) do
+    now = System.system_time(:second)
+    room_exp = head["record"]["expires"] || 0
+    expires = if room_exp > 0, do: min(ttl, room_exp), else: ttl
+
+    if expires > now, do: {:ok, expires}, else: {:error, :expired}
+  end
+
+  defp help_expiry(_ttl, _head), do: {:error, :bad_expires}
+
+  defp maybe_help_name(payload, ""), do: payload
+  defp maybe_help_name(payload, name), do: Map.put(payload, "name", name)
 
   defp valid_jti(jti) when is_binary(jti) and byte_size(jti) >= 8, do: :ok
   defp valid_jti(_), do: {:error, :bad_jti}

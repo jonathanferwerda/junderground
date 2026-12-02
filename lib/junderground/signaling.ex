@@ -52,9 +52,11 @@ defmodule Junderground.Signaling do
     sent
   end
 
-  @doc "The sockets in a room, as `%{jti, subject}` (no addresses, no people map)."
+  @doc "The sockets in a room, as `%{jti, subject, name}` (no addresses, no people map)."
   def peers(room) do
-    @registry |> Registry.lookup(room) |> Enum.map(fn {_pid, meta} -> Map.take(meta, [:jti, :subject]) end)
+    @registry
+    |> Registry.lookup(room)
+    |> Enum.map(fn {_pid, meta} -> Map.take(meta, [:jti, :subject, :name]) end)
   end
 end
 

@@ -143,6 +143,7 @@ local. The full workflow is `docs/AGENTS-landing.md`.
 | `JG_SFU_TRANSPORT` | none | SFU client transport override (development) |
 | `JG_WS_IDLE_TIMEOUT` | `120000` | WebSocket idle timeout, milliseconds |
 | `JG_REMOTE_DOWNLOAD_URL` | thejunderground.com downloads | Download URL the public page hands out after a code is spent |
+| `JG_HELP_HANDLE` | `help` | Switch-owned handle that owns the customer-initiated help waiting rooms |
 | `JG_RENT_BASE_FEE` | `0` | Base rental fee, in the quote currency |
 | `JG_RENT_CURRENCY` | `CAD` | Currency label in a rental quote |
 | `JG_RENT_BLOCK_SECONDS` | `14400` | Seconds in one rental block |

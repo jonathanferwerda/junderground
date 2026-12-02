@@ -15,19 +15,19 @@ defmodule JGTool.WhereTest do
 
   test "a quoted route prints its line and the calls it makes" do
     assert {output, 0} = run(["POST /v1/rooms/:handle/:room/token"])
-    assert output =~ "lib/junderground/router.ex:414"
+    assert output =~ "lib/junderground/router.ex:415"
     assert output =~ "Rooms.grant/4"
   end
 
   test "an error atom prints its status clause" do
     assert {output, 0} = run([":ticket_spent"])
-    assert output =~ "lib/junderground/router.ex:1375"
+    assert output =~ "lib/junderground/router.ex:1420"
     assert output =~ ":ticket_spent -> 409"
   end
 
   test "a setting prints its config line and environment name" do
     assert {output, 0} = run(["sfu_url"])
-    assert output =~ "config/runtime.exs:21"
+    assert output =~ "config/runtime.exs:22"
     assert output =~ "JG_SFU_URL"
   end
 

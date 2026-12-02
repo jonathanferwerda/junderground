@@ -145,9 +145,50 @@ defmodule Junderground.SignalingTest do
     :gen_tcp.close(a.sock)
   end
 
+  test "a grant's display name rides hello and join", %{port: port} do
+    a = connect(port, named_grant("Alpha Viewer"))
+    {hello, a} = recv_text(a)
+    assert JSON.decode!(hello)["name"] == "Alpha Viewer"
+
+    b = connect(port, named_grant("Alpha Viewer"))
+    {_hello_b, b} = recv_text(b)
+
+    {join, a} = recv_text(a)
+    join = JSON.decode!(join)
+    assert join["type"] == "join"
+    assert join["subject"] == "alpha"
+    assert join["name"] == "Alpha Viewer"
+
+    :gen_tcp.close(b.sock)
+    :gen_tcp.close(a.sock)
+  end
+
   test "the handshake is refused without a valid grant", %{port: port} do
     refute handshake(port, "not-a-token") =~ "101"
     refute handshake(port, nil) =~ "101"
+  end
+
+  defp named_grant(name) do
+    now = System.system_time(:second)
+
+    payload = %{
+      "format" => "junderground-grant",
+      "version" => 1,
+      "iss" => "test",
+      "room" => "alpha/lobby",
+      "sub" => "alpha",
+      "caps" => ["join"],
+      "iat" => now,
+      "exp" => now + 60,
+      "epoch" => Admission.epoch("alpha"),
+      "role" => "guest",
+      "ticketed" => "no",
+      "kind" => "help_viewer",
+      "jti" => Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false),
+      "name" => name
+    }
+
+    Token.mint(payload, ServerKey.private())
   end
 
   # ---- a very small WebSocket client ------------------------------------

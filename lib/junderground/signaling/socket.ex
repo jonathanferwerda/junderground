@@ -17,13 +17,15 @@ defmodule Junderground.Signaling.Socket do
   @impl true
   def init(state) do
     room = room_key(state)
-    {:ok, _} = Signaling.join(room, %{jti: state.jti, subject: state.subject})
+    name = state[:name] || ""
+    {:ok, _} = Signaling.join(room, %{jti: state.jti, subject: state.subject, name: name})
 
     Signaling.deliver(room, %{
       "type" => "join",
       "from" => state.subject,
       "from_jti" => state.jti,
       "subject" => state.subject,
+      "name" => name,
       "at" => System.system_time(:second)
     })
 
@@ -34,6 +36,7 @@ defmodule Junderground.Signaling.Socket do
       "jti" => state.jti,
       "room" => room,
       "subject" => state.subject,
+      "name" => state[:name] || "",
       "role" => state.role,
       "caps" => state.caps,
       "peers" => Signaling.count(room),
@@ -91,6 +94,7 @@ defmodule Junderground.Signaling.Socket do
       "from" => state.subject,
       "from_jti" => state.jti,
       "subject" => state.subject,
+      "name" => state[:name] || "",
       "at" => System.system_time(:second)
     })
 
