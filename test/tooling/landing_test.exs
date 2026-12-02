@@ -21,6 +21,10 @@ defmodule JGLand.LandingTest do
     output
   end
 
+  # This test shells out to five landing scripts, each a fresh BEAM and its own
+  # scratch worktree; it measures ~38s alone and is slower under the full suite,
+  # so the default 60s ceiling is too tight.
+  @tag timeout: 180_000
   test "a branch queues, lands on working, and promotes to master" do
     dir = Path.join(System.tmp_dir!(), "jg-land-test-#{System.unique_integer([:positive])}")
     File.rm_rf!(dir)
