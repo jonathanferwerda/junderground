@@ -2,6 +2,8 @@
 defmodule Junderground.HelpHttpTest do
   use ExUnit.Case, async: false
 
+  import Bitwise
+
   alias Junderground.{
     Admission,
     Auth,
@@ -135,6 +137,29 @@ defmodule Junderground.HelpHttpTest do
     assert Help.consume_agent("help-nope", payload["jti"]) == {:error, :not_found}
   end
 
+  test "the agent grant joins the full room over the websocket" do
+    body = JSON.decode!(mint().resp_body)
+    {:ok, payload} = Token.verify(body["agent_pass"], ServerKey.public_b64())
+
+    # The grant names the full room, exactly as the router passes it to
+    # Help.consume_agent/2 on the agent's first join.
+    assert payload["room"] == body["room"]
+
+    start_supervised!(Junderground.Presence)
+    start_supervised!(Junderground.Signaling)
+    port = free_port()
+    start_supervised!({Bandit, plug: Router, port: port, startup_log: false})
+
+    uri = URI.parse(body["agent_ws"])
+    client = connect(port, uri.path <> "?" <> uri.query)
+    {hello, _client} = recv_text(client)
+    hello = JSON.decode!(hello)
+
+    assert hello["type"] == "hello"
+    assert hello["room"] == body["room"]
+    assert hello["subject"] == "agent@help"
+  end
+
   test "an approved House redeems the code and joins with its name", %{priv: priv} do
     minted = JSON.decode!(mint().resp_body)
 
@@ -221,5 +246,83 @@ defmodule Junderground.HelpHttpTest do
     results = for _ <- 1..20, do: Help.redeem("ZZZZZZZZ", "alpha", ip)
     assert Enum.all?(results, &match?({:error, :not_found}, &1))
     assert Help.redeem("ZZZZZZZZ", "alpha", ip) == {:error, :rate_limited}
+  end
+
+  # ---- a very small WebSocket client ------------------------------------
+
+  defp free_port do
+    {:ok, socket} = :gen_tcp.listen(0, [])
+    {:ok, port} = :inet.port(socket)
+    :gen_tcp.close(socket)
+    port
+  end
+
+  defp connect(port, path) do
+    {:ok, sock} =
+      :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false, packet: :raw], 2000)
+
+    request = [
+      "GET ",
+      path,
+      " HTTP/1.1\r\nHost: 127.0.0.1:",
+      Integer.to_string(port),
+      "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ",
+      Base.encode64(:crypto.strong_rand_bytes(16)),
+      "\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    ]
+
+    :ok = :gen_tcp.send(sock, request)
+    {head, rest} = read_headers(sock, "")
+    assert head =~ "101"
+    %{sock: sock, buf: rest}
+  end
+
+  defp read_headers(sock, acc) do
+    case :binary.split(acc, "\r\n\r\n") do
+      [head, rest] ->
+        {head, rest}
+
+      _ ->
+        {:ok, data} = :gen_tcp.recv(sock, 0, 2000)
+        read_headers(sock, acc <> data)
+    end
+  end
+
+  defp recv_text(client) do
+    {opcode, payload, client} = recv_frame(client)
+    assert opcode == 1
+    {payload, client}
+  end
+
+  defp recv_frame(client) do
+    {<<first, second>>, client} = need(client, 2)
+    len = second &&& 0x7F
+
+    {len, client} =
+      case len do
+        126 ->
+          {<<l::16>>, client} = need(client, 2)
+          {l, client}
+
+        127 ->
+          {<<l::64>>, client} = need(client, 8)
+          {l, client}
+
+        n ->
+          {n, client}
+      end
+
+    {payload, client} = need(client, len)
+    {first &&& 0x0F, payload, client}
+  end
+
+  defp need(%{buf: buf} = client, n) when byte_size(buf) >= n do
+    <<chunk::binary-size(n), rest::binary>> = buf
+    {chunk, %{client | buf: rest}}
+  end
+
+  defp need(client, n) do
+    {:ok, data} = :gen_tcp.recv(client.sock, 0, 2000)
+    need(%{client | buf: client.buf <> data}, n)
   end
 end

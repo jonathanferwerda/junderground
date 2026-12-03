@@ -168,6 +168,7 @@ defmodule Junderground.Help do
   def handle_call({:consume_agent, room, jti}, _from, state) do
     now = System.system_time(:second)
     state = prune(state, now)
+    room = strip_handle(room, state.handle)
 
     case lookup_room(room) do
       nil ->
@@ -345,6 +346,18 @@ defmodule Junderground.Help do
   end
 
   defp normalize(_), do: ""
+
+  # A grant names the full room (`handle/slug`) and the router passes it here;
+  # the record stores only the slug. Accept either form so the agent's first
+  # join finds the help record.
+  defp strip_handle(room, handle) when is_binary(room) and is_binary(handle) do
+    case String.split(room, "/", parts: 2) do
+      [^handle, slug] -> slug
+      _ -> room
+    end
+  end
+
+  defp strip_handle(room, _handle), do: room
 
   defp lookup_room(room) when is_binary(room) do
     :dets.foldl(

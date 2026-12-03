@@ -13,12 +13,12 @@ Junderground.Auth  lib/junderground/auth.ex  3/4 defs  topics: identity-and-reco
 Junderground.Canonical  lib/junderground/canonical.ex  2/18 defs  topics: identity-and-records  routes: 0  tests: 2
 Junderground.Constructs  lib/junderground/constructs.ex  9/0 defs  topics: constructs-and-dial  routes: 4  tests: 4
 Junderground.Directory  lib/junderground/directory.ex  18/5 defs  topics: getting-started,identity-and-records  routes: 8  tests: 11
-Junderground.Help  lib/junderground/help.ex  9/25 defs  topics: remote-access  routes: 2  tests: 1
+Junderground.Help  lib/junderground/help.ex  9/27 defs  topics: remote-access  routes: 2  tests: 1
 Junderground.Keys  lib/junderground/keys.ex  7/0 defs  topics: identity-and-records  routes: 0  tests: 16
 Junderground.Lexicon  lib/junderground/lexicon.ex  22/2 defs  topics: constructs-and-dial  routes: 5  tests: 9
 Junderground.Nonces  lib/junderground/nonces.ex  5/0 defs  topics: -  routes: 0  tests: 7
 Junderground.Peers  lib/junderground/peers.ex  19/13 defs  topics: admin-and-errors,identity-and-records  routes: 9  tests: 2
-Junderground.Presence  lib/junderground/presence.ex  8/5 defs  topics: -  routes: 3  tests: 3
+Junderground.Presence  lib/junderground/presence.ex  8/5 defs  topics: -  routes: 3  tests: 4
 Junderground.Record  lib/junderground/record.ex  9/16 defs  topics: identity-and-records  routes: 0  tests: 12
 Junderground.Relationships  lib/junderground/relationships.ex  2/3 defs  topics: -  routes: 0  tests: 1
 Junderground.Remote  lib/junderground/remote.ex  13/24 defs  topics: remote-access  routes: 5  tests: 1
@@ -32,8 +32,8 @@ Junderground.Sfu.Health  lib/junderground/sfu/health.ex  7/4 defs  topics: signa
 Junderground.Sfu.Local  lib/junderground/sfu/local.ex  16/1 defs  topics: signaling-and-sfu  routes: 0  tests: 2
 Junderground.Sfu.Reconciler  lib/junderground/sfu/reconciler.ex  4/0 defs  topics: signaling-and-sfu  routes: 0  tests: 1
 Junderground.Sfu.Token  lib/junderground/sfu/token.ex  2/8 defs  topics: signaling-and-sfu  routes: 0  tests: 1
-Junderground.Signaling  lib/junderground/signaling.ex  6/0 defs  topics: signaling-and-sfu  routes: 0  tests: 3
-Junderground.Signaling.Protocol  lib/junderground/signaling.ex  5/4 defs  topics: signaling-and-sfu  routes: 0  tests: 3
+Junderground.Signaling  lib/junderground/signaling.ex  6/0 defs  topics: signaling-and-sfu  routes: 0  tests: 4
+Junderground.Signaling.Protocol  lib/junderground/signaling.ex  5/4 defs  topics: signaling-and-sfu  routes: 0  tests: 4
 Junderground.Signaling.Socket  lib/junderground/signaling/socket.ex  9/3 defs  topics: signaling-and-sfu  routes: 0  tests: 1
 Junderground.Token  lib/junderground/token.ex  4/2 defs  topics: rooms-and-grants  routes: 0  tests: 3
 Junderground.Turn  lib/junderground/turn.ex  1/0 defs  topics: rooms-and-grants,signaling-and-sfu  routes: 0  tests: 1
@@ -107,7 +107,7 @@ test/applications_http_test.exs  2 claims  7 tests
 test/canonical_test.exs  2 claims  4 tests
 test/constructs_test.exs  2 claims  6 tests
 test/directory_test.exs  2 claims  5 tests
-test/help_http_test.exs  3 claims  10 tests
+test/help_http_test.exs  3 claims  11 tests
 test/http_test.exs  11 claims  8 tests
 test/lexicon_test.exs  2 claims  7 tests
 test/peer_http_test.exs  2 claims  2 tests
