@@ -31,9 +31,9 @@ defmodule Junderground.Auth do
          {:ok, sig64} <- header(conn, "x-jg-signature"),
          {:ok, ts} <- to_int(ts_text),
          :ok <- in_window(ts),
-         :ok <- Nonces.check(nonce, @max_skew),
          {:ok, head} <- Directory.live(handle),
-         :ok <- check_signature(head, conn, raw_body, ts_text, nonce, sig64) do
+         :ok <- check_signature(head, conn, raw_body, ts_text, nonce, sig64),
+         :ok <- Nonces.check(nonce, @max_skew) do
       {:ok, %{handle: handle, pubkey: head["pubkey"]}}
     end
   end

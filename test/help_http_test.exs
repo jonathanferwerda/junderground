@@ -28,6 +28,7 @@ defmodule Junderground.HelpHttpTest do
     ServerKey.reset()
 
     start_supervised!(Nonces)
+    start_supervised!(Junderground.FirstContact)
     start_supervised!({Admission, data_dir: dir})
     start_supervised!({Directory, data_dir: dir})
     start_supervised!({Junderground.Lexicon, data_dir: dir})

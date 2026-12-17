@@ -8,7 +8,7 @@ settings: grant_ttl; public_url
 stores: rooms.dets
 errors: room_closed; ticket_required; ticket_spent; not_admitted; invite_required; forbidden; retired; expired; wrong_room; revoked; bad_grant
 related: admission; constructs-and-dial; tickets-and-rentals; signaling-and-sfu
-verified: 2026-11-16
+verified: 2026-12-17
 ---
 
 # Rooms and grants

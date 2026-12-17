@@ -8,7 +8,7 @@ settings: remote_download_url; help_handle
 stores: remote.dets; help.dets
 errors: bad_code; bad_expires; bad_field; bad_handle; bad_label; rate_limited; not_found; expired; forbidden; not_admitted; bad_signature
 related: rooms-and-grants; tickets-and-rentals; signaling-and-sfu
-verified: 2026-12-02
+verified: 2026-12-17
 ---
 
 # Remote access codes

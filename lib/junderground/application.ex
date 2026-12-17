@@ -8,6 +8,7 @@ defmodule Junderground.Application do
       if Application.get_env(:junderground, :serve, true) do
         [
           Junderground.Nonces,
+          Junderground.FirstContact,
           {Junderground.Admission, []},
           {Junderground.Applications, []},
           {Junderground.Remote, []},

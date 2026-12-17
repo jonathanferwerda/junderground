@@ -8,7 +8,7 @@ settings: port; public_url; data_dir
 stores: houses.dets; rooms.dets; rentals.dets; peers.dets
 errors: not_found; bad_scope
 related: identity-and-records; constructs-and-dial; rooms-and-grants; admin-and-errors
-verified: 2026-11-16
+verified: 2026-12-17
 ---
 
 # Getting started

@@ -23,6 +23,7 @@ defmodule Junderground.Peers do
   @statuses ~w(pending approved probation suspended rejected banned)
   @admitting ~w(approved probation)
   @max_skew 3600
+  @default_max_pending 1_000
 
   # ---- api -----------------------------------------------------------------
 
@@ -67,8 +68,8 @@ defmodule Junderground.Peers do
          {:ok, sig64} <- header(conn, "x-jg-signature"),
          {:ok, ts} <- to_int(ts_text),
          :ok <- in_window(ts),
-         :ok <- Nonces.check(nonce, 300),
-         :ok <- check_signature(pub, conn, raw_body, ts_text, nonce, sig64) do
+         :ok <- check_signature(pub, conn, raw_body, ts_text, nonce, sig64),
+         :ok <- Nonces.check(nonce, 300) do
       {:ok, %{id: id}}
     else
       {:error, reason} -> {:error, reason}
@@ -82,6 +83,7 @@ defmodule Junderground.Peers do
   def init(opts) do
     dir = Keyword.get(opts, :data_dir, Application.get_env(:junderground, :data_dir, "data"))
     File.mkdir_p!(dir)
+    File.chmod!(dir, 0o700)
     path = Path.join(dir, "peers.dets")
 
     :dets.close(@table)
@@ -89,7 +91,14 @@ defmodule Junderground.Peers do
     {:ok, _} =
       :dets.open_file(@table, file: String.to_charlist(path), type: :set, auto_save: 2_000)
 
-    {:ok, %{audit_seq: counter(:audit_seq)}}
+    File.chmod!(path, 0o600)
+
+    {:ok,
+     %{
+       audit_seq: counter(:audit_seq),
+       pending: pending_count(),
+       max_pending: Keyword.get(opts, :max_pending) || @default_max_pending
+     }}
   end
 
   @impl true
@@ -116,20 +125,25 @@ defmodule Junderground.Peers do
                 {"pending", "awaiting review", ""}
               end
 
-            peer = %{
-              "id" => id,
-              "record" => record,
-              "status" => status,
-              "first_seen" => now,
-              "since" => now,
-              "review_at" => 0,
-              "reason" => reason,
-              "by" => by,
-              "revoked_before" => 0
-            }
+            if status == "pending" and state.pending >= state.max_pending do
+              {:reply, {:error, :queue_full}, state}
+            else
+              peer = %{
+                "id" => id,
+                "record" => record,
+                "status" => status,
+                "first_seen" => now,
+                "since" => now,
+                "review_at" => 0,
+                "reason" => reason,
+                "by" => by,
+                "revoked_before" => 0
+              }
 
-            :dets.insert(@table, {{:peer, id}, peer})
-            {:reply, {:ok, %{id: id, status: status}}, state}
+              :dets.insert(@table, {{:peer, id}, peer})
+              pending = if status == "pending", do: state.pending + 1, else: state.pending
+              {:reply, {:ok, %{id: id, status: status}}, %{state | pending: pending}}
+            end
 
           record["sig"] == prior["record"]["sig"] ->
             {:reply, {:ok, %{id: id, status: prior["status"]}}, state}
@@ -217,6 +231,7 @@ defmodule Junderground.Peers do
           })
 
         n = state.audit_seq + 1
+        pending = adjust_pending(state.pending, prior["status"], status)
 
         :dets.insert(@table, [
           {{:peer, id}, peer},
@@ -232,7 +247,7 @@ defmodule Junderground.Peers do
           {{:meta, :audit_seq}, n}
         ])
 
-        {:reply, {:ok, peer}, %{state | audit_seq: n}}
+        {:reply, {:ok, peer}, %{state | audit_seq: n, pending: pending}}
     end
   end
 
@@ -302,6 +317,18 @@ defmodule Junderground.Peers do
       _ -> 0
     end
   end
+
+  defp pending_count do
+    :dets.select(@table, [{{{:peer, :_}, :"$1"}, [], [:"$1"]}])
+    |> Enum.count(&(&1["status"] == "pending"))
+  end
+
+  # The cap counts only rows an administrator still has to review. A decision
+  # that leaves `pending` frees a slot; one that returns to it takes one.
+  defp adjust_pending(count, "pending", "pending"), do: count
+  defp adjust_pending(count, "pending", _status), do: max(count - 1, 0)
+  defp adjust_pending(count, _old, "pending"), do: count + 1
+  defp adjust_pending(count, _old, _status), do: count
 
   defp collect(_since, limit, _top) when limit <= 0, do: []
   defp collect(since, _limit, top) when since >= top, do: []

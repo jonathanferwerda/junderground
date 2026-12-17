@@ -13,6 +13,7 @@ defmodule Junderground.Router do
     Auth,
     Constructs,
     Directory,
+    FirstContact,
     Help,
     Lexicon,
     Peers,
@@ -157,18 +158,22 @@ defmodule Junderground.Router do
   # ---- other jundergrounds ---------------------------------------------
 
   post "/v1/peers" do
-    case read_json(conn) do
-      {:ok, conn, _raw, record} ->
-        case Peers.register(record) do
-          {:ok, info} ->
-            json(conn, 201, %{"ok" => true, "id" => info.id, "status" => info.status})
+    with :ok <- FirstContact.allow(client_ip(conn)) do
+      case read_json(conn) do
+        {:ok, conn, _raw, record} ->
+          case Peers.register(record) do
+            {:ok, info} ->
+              json(conn, 201, %{"ok" => true, "id" => info.id, "status" => info.status})
 
-          {:error, reason} ->
-            fail(conn, reason)
-        end
+            {:error, reason} ->
+              fail(conn, reason)
+          end
 
-      {:error, conn, reason} ->
-        fail(conn, reason)
+        {:error, conn, reason} ->
+          fail(conn, reason)
+      end
+    else
+      {:error, reason} -> fail(conn, reason)
     end
   end
 
@@ -200,28 +205,32 @@ defmodule Junderground.Router do
   # ---- house records ---------------------------------------------------
 
   post "/v1/houses" do
-    case read_json(conn) do
-      {:ok, conn, _raw, record} ->
-        case Directory.register(record) do
-          {:ok, :unchanged} ->
-            json(conn, 200, %{"ok" => true, "unchanged" => true, "handle" => record["handle"]})
+    with :ok <- FirstContact.allow(client_ip(conn)) do
+      case read_json(conn) do
+        {:ok, conn, _raw, record} ->
+          case Directory.register(record) do
+            {:ok, :unchanged} ->
+              json(conn, 200, %{"ok" => true, "unchanged" => true, "handle" => record["handle"]})
 
-          {:ok, info} ->
-            admission = admission_view(record["handle"], true)
+            {:ok, info} ->
+              admission = admission_view(record["handle"], true)
 
-            json(conn, 201, %{
-              "ok" => true,
-              "handle" => info.handle,
-              "seq" => info.seq,
-              "admission" => admission
-            })
+              json(conn, 201, %{
+                "ok" => true,
+                "handle" => info.handle,
+                "seq" => info.seq,
+                "admission" => admission
+              })
 
-          {:error, reason} ->
-            fail(conn, reason)
-        end
+            {:error, reason} ->
+              fail(conn, reason)
+          end
 
-      {:error, conn, reason} ->
-        fail(conn, reason)
+        {:error, conn, reason} ->
+          fail(conn, reason)
+      end
+    else
+      {:error, reason} -> fail(conn, reason)
     end
   end
 
@@ -1094,6 +1103,8 @@ defmodule Junderground.Router do
     end
   end
 
+  defp client_ip(conn), do: conn.remote_ip |> :inet.ntoa() |> to_string()
+
   defp loopback?({127, _, _, _}), do: true
   defp loopback?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
   defp loopback?(_peer), do: false
@@ -1461,6 +1472,8 @@ defmodule Junderground.Router do
        do: 409
 
   defp status_for(:rate_limited), do: 429
+  defp status_for(:queue_full), do: 503
+  defp status_for(:nonce_store_full), do: 503
   defp status_for(:revoked), do: 409
   defp status_for(:not_websocket), do: 426
   defp status_for(_), do: 422

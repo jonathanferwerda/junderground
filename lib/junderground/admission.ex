@@ -29,6 +29,7 @@ defmodule Junderground.Admission do
   @grant_statuses ~w(approved probation)
   @report_reasons ~w(spam abuse fraud impersonation illegal other)
   @verdicts ~w(clear watch suspend ban)
+  @default_max_pending 1_000
 
   # ---- api -----------------------------------------------------------------
 
@@ -86,6 +87,7 @@ defmodule Junderground.Admission do
   def init(opts) do
     dir = Keyword.get(opts, :data_dir, Application.get_env(:junderground, :data_dir, "data"))
     File.mkdir_p!(dir)
+    File.chmod!(dir, 0o700)
     path = Path.join(dir, "admission.dets")
 
     :dets.close(@table)
@@ -97,11 +99,15 @@ defmodule Junderground.Admission do
         auto_save: 2_000
       )
 
+    File.chmod!(path, 0o600)
+
     {:ok,
      %{
        audit_seq: counter(:audit_seq),
        report_seq: counter(:report_seq),
-       review_seq: counter(:review_seq)
+       review_seq: counter(:review_seq),
+       pending: pending_count(),
+       max_pending: Keyword.get(opts, :max_pending) || @default_max_pending
      }}
   end
 
@@ -129,19 +135,24 @@ defmodule Junderground.Admission do
               {"pending", "awaiting review", ""}
           end
 
-        record = %{
-          "handle" => handle,
-          "status" => status,
-          "first_seen" => now,
-          "since" => now,
-          "review_at" => 0,
-          "reason" => reason,
-          "by" => by,
-          "crest" => pubkey
-        }
+        if status == "pending" and state.pending >= state.max_pending do
+          {:reply, {:error, :queue_full}, state}
+        else
+          record = %{
+            "handle" => handle,
+            "status" => status,
+            "first_seen" => now,
+            "since" => now,
+            "review_at" => 0,
+            "reason" => reason,
+            "by" => by,
+            "crest" => pubkey
+          }
 
-        :dets.insert(@table, {{:status, handle}, record})
-        {:reply, {:ok, record}, state}
+          :dets.insert(@table, {{:status, handle}, record})
+          pending = if status == "pending", do: state.pending + 1, else: state.pending
+          {:reply, {:ok, record}, %{state | pending: pending}}
+        end
 
       record ->
         {:reply, {:ok, record}, state}
@@ -299,6 +310,7 @@ defmodule Junderground.Admission do
         })
 
       n = state.audit_seq + 1
+      pending = adjust_pending(state.pending, existing && existing["status"], status)
 
       :dets.insert(@table, [
         {{:status, handle}, record},
@@ -314,9 +326,16 @@ defmodule Junderground.Admission do
         {{:meta, :audit_seq}, n}
       ])
 
-      {:ok, record, %{state | audit_seq: n}}
+      {:ok, record, %{state | audit_seq: n, pending: pending}}
     end
   end
+
+  # The cap counts only rows an administrator still has to review. A decision
+  # that leaves `pending` frees a slot; one that returns to it takes one.
+  defp adjust_pending(count, "pending", "pending"), do: count
+  defp adjust_pending(count, "pending", _status), do: max(count - 1, 0)
+  defp adjust_pending(count, _old, "pending"), do: count + 1
+  defp adjust_pending(count, _old, _status), do: count
 
   defp verdict_status("watch"), do: "probation"
   defp verdict_status("suspend"), do: "suspended"
@@ -334,6 +353,10 @@ defmodule Junderground.Admission do
 
   defp list_statuses do
     :dets.select(@table, [{{{:status, :_}, :"$1"}, [], [:"$1"]}])
+  end
+
+  defp pending_count do
+    list_statuses() |> Enum.count(&(&1["status"] == "pending"))
   end
 
   defp counter(name) do

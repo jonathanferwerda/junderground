@@ -57,6 +57,7 @@ defmodule Junderground.Help do
   def init(opts) do
     dir = Keyword.get(opts, :data_dir, Application.get_env(:junderground, :data_dir, "data"))
     File.mkdir_p!(dir)
+    File.chmod!(dir, 0o700)
     path = Path.join(dir, "help.dets")
     :dets.close(@table)
 
@@ -66,6 +67,8 @@ defmodule Junderground.Help do
         type: :set,
         auto_save: 2_000
       )
+
+    File.chmod!(path, 0o600)
 
     handle = Keyword.get(opts, :handle, Application.get_env(:junderground, :help_handle, "help"))
 

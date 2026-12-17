@@ -770,7 +770,10 @@ only while it is true. The block is always present so a client can tell
 ### `POST /v1/houses`
 
 Body: a `register` record. `201` on acceptance, `200` with
-`{"unchanged":true}` if the exact signature is already stored.
+`{"unchanged":true}` if the exact signature is already stored. Each address
+may make ten first-contact registrations an hour across this route and
+`POST /v1/peers`; a burst is `429 rate_limited`. A first record that would be
+`pending` is refused with `503 queue_full` once 1,000 entries await review.
 
 ```json
 {"ok": true, "handle": "alpha", "seq": 1}
@@ -1096,7 +1099,7 @@ The agent's own record of a review, separate from a status change:
 | `missing_auth` | 401 | a signed request without its headers |
 | `stale_timestamp` / `bad_timestamp` | 401 | outside the ±300 s window |
 | `replay` | 409 | nonce already used |
-| `bad_signature` | 422 | signature does not verify |
+| `bad_signature` | 401 | signature does not verify |
 | `forbidden` | 403 | wrong house for the record, or policy refuses |
 | `invite_required` | 403 | invite room, no invite |
 | `not_found` | 404 | unknown or private handle/room |
@@ -1129,6 +1132,9 @@ The agent's own record of a review, separate from a status change:
 | `bad_aliases` | 422 | malformed room alias list |
 | `bad_lexicon` | 422 | malformed lexicon addition |
 | `room_full` | 409 | the live socket count is at the room's `max` |
+| `rate_limited` | 429 | an application, a remote code or a first-contact registration came too often |
+| `queue_full` | 503 | the pending review queue is full |
+| `nonce_store_full` | 503 | the replay window holds its maximum nonces |
 | `sfu_unavailable` | 503 | the room needs an SFU but none is configured or healthy |
 | `bad_*` | 422 | malformed field |
 

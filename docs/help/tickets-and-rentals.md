@@ -8,7 +8,7 @@ settings: rent_block_seconds; rent_rate_percent; rent_base_fee; rent_currency
 stores: rooms.dets; rentals.dets
 errors: ticket_required; ticket_spent; ticket_not_found; wrong_room; not_open; door_closed; overlap; outside_rental; bad_window; window_too_long; bad_guest_window; expired; forbidden
 related: rooms-and-grants; admission; signaling-and-sfu; admin-and-errors
-verified: 2026-11-16
+verified: 2026-12-17
 ---
 
 # Tickets, passes and rentals

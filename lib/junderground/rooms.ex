@@ -113,6 +113,7 @@ defmodule Junderground.Rooms do
   def init(opts) do
     dir = Keyword.get(opts, :data_dir, Application.get_env(:junderground, :data_dir, "data"))
     File.mkdir_p!(dir)
+    File.chmod!(dir, 0o700)
     path = Path.join(dir, "rooms.dets")
 
     :dets.close(@table)
@@ -123,6 +124,8 @@ defmodule Junderground.Rooms do
         type: :set,
         auto_save: 2_000
       )
+
+    File.chmod!(path, 0o600)
 
     {:ok, %{}}
   end

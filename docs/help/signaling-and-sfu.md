@@ -8,7 +8,7 @@ settings: sfu_url; sfu_key; sfu_secret; sfu_threshold; sfu_token_ttl; turn_urls;
 stores: sfu.dets
 errors: room_full; revoked; not_websocket; expired; bad_grant; wrong_room; forbidden; not_found
 related: rooms-and-grants; tickets-and-rentals; admin-and-errors; getting-started
-verified: 2026-12-02
+verified: 2026-12-17
 ---
 
 # Signaling and the SFU

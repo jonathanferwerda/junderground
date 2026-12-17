@@ -28,7 +28,9 @@ defmodule Junderground.ServerKey do
   defp load do
     dir = Application.get_env(:junderground, :data_dir, "data")
     path = Path.join(dir, "server.key")
-    File.mkdir_p!(Path.dirname(path))
+    parent = Path.dirname(path)
+    File.mkdir_p!(parent)
+    File.chmod!(parent, 0o700)
 
     case File.read(path) do
       {:ok, text} ->

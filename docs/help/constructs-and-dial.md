@@ -8,7 +8,7 @@ settings: language
 stores: lexicon.dets
 errors: not_admin; bad_lexicon; bad_language
 related: getting-started; rooms-and-grants; admin-and-errors
-verified: 2026-11-16
+verified: 2026-12-17
 ---
 
 # Constructs, the lexicon and the dial

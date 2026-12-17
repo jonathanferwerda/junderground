@@ -6,14 +6,14 @@ sources: lib/junderground/admission.ex, lib/junderground/applications.ex, lib/ju
 routes: POST /v1/reports; GET /v1/admin/queue; GET /v1/admin/houses/:handle; POST /v1/admin/houses/:handle/status; GET /v1/admin/audit; GET /v1/admin/reports; POST /v1/admin/houses/:handle/review; GET /v1/admin/reviews; POST /v1/apply/:handle; GET /v1/apply/:id; GET /v1/houses/:handle/applications; POST /v1/houses/:handle/applications/:id/status
 settings: auto_approve; admin_keys
 stores: admission.dets; applications.dets
-errors: not_admin; not_admitted; room_closed; not_found; forbidden; rate_limited
+errors: not_admin; not_admitted; room_closed; not_found; forbidden; rate_limited; queue_full
 related: identity-and-records; admin-and-errors; rooms-and-grants; tickets-and-rentals
-verified: 2026-11-16
+verified: 2026-12-17
 ---
 
 # Admission and reports
 
-Admission is deliberately separate from the record chain. A house can publish a valid record and still be `pending`; an administrator decides whether it may use this switch. The six states are `pending`, `approved`, `probation`, `suspended`, `rejected` and `banned`. `approved` is normal use. `probation` is a real restriction: grants shrink to at most five minutes, capabilities drop to `join`, `subscribe` and `publish_audio`, recording and invites are unavailable, and the house cannot open a new room, though its existing rooms keep working. `suspended`, `rejected` and `banned` may not append records, create rooms or receive grants. Only `approved` and `probation` appear in lookups and on the dial.
+Admission is deliberately separate from the record chain. A house can publish a valid record and still be `pending`; an administrator decides whether it may use this switch. The six states are `pending`, `approved`, `probation`, `suspended`, `rejected` and `banned`. `approved` is normal use. `probation` is a real restriction: grants shrink to at most five minutes, capabilities drop to `join`, `subscribe` and `publish_audio`, recording and invites are unavailable, and the house cannot open a new room, though its existing rooms keep working. `suspended`, `rejected` and `banned` may not append records, create rooms or receive grants. Only `approved` and `probation` appear in lookups and on the dial. A new registration that would be `pending` is refused with `503 queue_full` once the switch holds 1,000 unreviewed entries; an administrator-key or auto-approved crest is not subject to that cap.
 
 Administrator requests are signed like house requests but name a crest key in `X-JG-Admin` instead of a handle. Only keys in `admin_keys` (from `JG_ADMIN_KEYS`) are accepted. `GET /v1/admin/queue` returns the pending and probation lists; `GET /v1/admin/houses/:handle` returns the signed record, admission entry and history that a decision needs. `POST /v1/admin/houses/:handle/status` takes `status`, `reason` and an optional `review_at`. `review_at` is advisory: it sorts the queue and nothing promotes automatically. Every decision is appended to the audit log read by `GET /v1/admin/audit`.
 

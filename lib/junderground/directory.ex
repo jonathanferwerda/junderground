@@ -40,6 +40,7 @@ defmodule Junderground.Directory do
   def init(opts) do
     dir = Keyword.get(opts, :data_dir, Application.get_env(:junderground, :data_dir, "data"))
     File.mkdir_p!(dir)
+    File.chmod!(dir, 0o700)
     path = Path.join(dir, "houses.dets")
 
     :dets.close(@table)
@@ -50,6 +51,8 @@ defmodule Junderground.Directory do
         type: :set,
         auto_save: 2_000
       )
+
+    File.chmod!(path, 0o600)
 
     log_seq =
       case :dets.lookup(@table, {:meta, :log_seq}) do
@@ -75,18 +78,16 @@ defmodule Junderground.Directory do
         {:reply, {:ok, :unchanged}, state}
 
       :ok ->
-        # A first record opens an admission entry; later records are allowed
-        # while the house is pending, but not once it has been stopped.
-        if prior == nil do
-          Junderground.Admission.pending(record["handle"], record["pubkey"])
-        end
+        case admit(prior, record) do
+          :ok ->
+            n = state.log_seq + 1
+            put(record, n)
 
-        if Junderground.Admission.may_write?(record["handle"]) do
-          n = state.log_seq + 1
-          put(record, n)
-          {:reply, {:ok, %{handle: record["handle"], seq: record["seq"]}}, %{state | log_seq: n}}
-        else
-          {:reply, {:error, :not_admitted}, state}
+            {:reply, {:ok, %{handle: record["handle"], seq: record["seq"]}},
+             %{state | log_seq: n}}
+
+          {:error, reason} ->
+            {:reply, {:error, reason}, state}
         end
 
       {:error, reason} ->
@@ -153,6 +154,25 @@ defmodule Junderground.Directory do
       )
 
     {:reply, count, state}
+  end
+
+  # ---- admission -----------------------------------------------------------
+
+  # A first record opens an admission entry; later records are allowed while
+  # the house is pending, but not once it has been stopped. A full pending
+  # queue refuses the first record rather than writing one nobody can review.
+  defp admit(nil, record) do
+    with {:ok, _} <- Junderground.Admission.pending(record["handle"], record["pubkey"]),
+         true <- Junderground.Admission.may_write?(record["handle"]) do
+      :ok
+    else
+      false -> {:error, :not_admitted}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp admit(_prior, record) do
+    if Junderground.Admission.may_write?(record["handle"]), do: :ok, else: {:error, :not_admitted}
   end
 
   # ---- storage -------------------------------------------------------------

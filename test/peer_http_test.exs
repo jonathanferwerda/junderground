@@ -14,6 +14,7 @@ defmodule Junderground.PeerHttpTest do
     Application.put_env(:junderground, :admin_keys, [admin_pub])
 
     start_supervised!(Nonces)
+    start_supervised!(Junderground.FirstContact)
     start_supervised!({Admission, data_dir: dir})
     start_supervised!({Directory, data_dir: dir})
     start_supervised!({Peers, data_dir: dir})
